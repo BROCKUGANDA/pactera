@@ -69,6 +69,51 @@ Status: **2026-12-15** (build period day 1). This ledger is maintained honestly 
 - **Load testing, chaos injection, clean-room deployment rehearsal** — planned (build days 3–5).
 - **Soroban testnet deployment evidence for the contract suite** — requires Rust toolchain; instructions + judge checklist provided.
 
+
+---
+
+## Update 2026-12-15 — TERRA FLUX retheme + feature expansion (session 2)
+
+### Preview incident (fixed)
+- [x] Root cause of HTTP 500 on `/`: `SESSION_SECRET` / `DATA_ENCRYPTION_KEY` missing from runtime env (env file did not survive sandbox recycle). Fresh dev-only secrets generated; `preview-check` now reports `{"status":"ready"}`.
+- [x] `DATABASE_URL` repointed to the seeded demo database and re-seeded cleanly (`npm run db:seed`).
+- [x] **Missing `(app)/layout.tsx` discovered and fixed** — authenticated pages were rendering without the application shell (no nav rail, palette, bell, or toast host). Shell now wraps every module page.
+
+### Theme: Orbital Atlas → TERRA FLUX (unique identity)
+- [x] Full palette transplant across 23 files via deterministic script (`scripts/retheme.py` + `scripts/fix_hex.py`): deep loam/botanical darks, warm parchment ink, lumen clay `#E88A5C`, moss jade `#58D9A0`, lichen gold `#DCB264`, iris `#B49BD9`.
+- [x] Signature surfaces: `terra-survey` grid + `terra-ridge` contour textures; clay→gold primary gradient; updated favicon `mark.svg`.
+- [x] Verified visually (landing, Command Centre, Agreements, Treasury) via browser screenshots.
+
+### New server capabilities (all real, tenant-scoped, audited)
+- [x] `GET /api/v1/search` — global workspace search (agreements, RFQs, suppliers, agents, evidence, tx hashes)
+- [x] `GET|POST /api/v1/notifications` — derived notification centre (approvals, reviews, disputes, expiries, failing webhooks, agent blocks) with persisted read-state (new `NotificationState` model)
+- [x] `GET /api/v1/export/{agreements|obligations|ledger|receipts|audit|agents|quotes|scheduled}` — CSV exports in minor units
+- [x] `GET /api/v1/events/stream` — SSE live domain-event ticker (heartbeat every 15s, cursor-based)
+- [x] `GET|POST|PATCH /api/v1/catalog` — supplier catalog CRUD + verified-supplier marketplace scope
+- [x] Procurement: `decide_quote` (shortlist/reject), `clone_request`, `cancel_request`, `?view=stats`
+- [x] Treasury: `schedule_payment`, scheduled-payment cancellation, `?view=accounts`; agents: suspend/resume (`PUT`)
+- [x] Organization: `update_org` (audited before/after), `revoke_sessions`, `verify_audit_chain`, filtered audit view, sessions view
+
+### New product features (client)
+- [x] Shell v2: notification bell + centre (unread badge, mark-all-read), ⌘K palette v2 (debounced server search, keyboard navigation, quick actions, recent items), keyboard shortcut overlay (`?`), G-then-key navigation, tones toggle
+- [x] Command Centre: live SSE activity ticker, quick-action row, activation-path checklist (derived from real state), anomaly scan panel, commerce pipeline stats, exports
+- [x] Commerce: pipeline stats strip, deadline countdowns, quote shortlist/reject with best-quote recommendation, RFQ clone/cancel, catalog marketplace + supplier item creation
+- [x] Agreements: status filter chips with counts, expiring-soon radar (14d), template library dialog (`?template=` deep-link into Studio), CSV export
+- [x] Agreement detail: agreement health score (weighted obligation progress), revision history viewer, settlement fee disclosure (fee + net per release instruction), expiry countdown
+- [x] Proof Network: stats strip, status/kind filters, hash copy buttons
+- [x] Settlement: settled-volume/confirmed/in-flight/failed KPIs, direction+status filters, ledger export
+- [x] AgentOS: approval inbox (approve/reject from list page), daily budget utilisation meters, suspend/resume, policy simulator retained, export
+- [x] Treasury: scheduled payments panel with cancellation + countdowns, reconciliation status panel, ledger export
+- [x] Intelligence: settlement-volume-by-month bar chart (real confirmed flow), supplier concentration donut
+- [x] Network: credential revocation, webhook test-fire, secret copy-once display
+- [x] Organization: audited org settings editor, active sessions panel + sign-out-other-devices, audit chain verify button, audit filter, audit export
+- [x] New primitives: `bits.tsx` (Countdown, CopyButton, ScoreRing, MeterBar, LiveDot, Kbd, timeAgo), `charts.tsx` (Sparkline, BarSeries, Donut, ForecastStrip) — dependency-free SVG
+
+### Verification (this update)
+- [x] `tsc --noEmit` clean; 22/22 vitest tests pass; `preview-check` = ready
+- [x] Endpoint smoke tests with an authenticated session: search (6ms), notifications, proc stats, catalog market, CSV export (real headers), SSE stream (open + activity events)
+- [x] Browser-verified: sign-in → Command Centre (live ticker streaming real events), palette server search (found seeded agent), Agreements, Treasury (10,000 XLM on-chain observed)
+
 ## Verification commands
 
 ```bash

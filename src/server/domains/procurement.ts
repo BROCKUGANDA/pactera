@@ -236,3 +236,86 @@ export async function listOpenRequestsForSupplier(orgId: string) {
 }
 
 export { fromMinor };
+
+// ── Extended commerce operations ─────────────────────────────────────────────
+
+/** Shortlist or reject a quote before awarding. Decisions are audited. */
+export async function decideQuote(quoteId: string, decision: "SHORTLISTED" | "REJECTED", actor: Actor, ip?: string) {
+  const quote = await prisma.quote.findUnique({ where: { id: quoteId }, include: { request: true } });
+  if (!quote) throw new AppError("NOT_FOUND", "Quote not found");
+  if (quote.request.orgId !== actor.orgId) throw new AppError("TENANT_ISOLATION", "Request belongs to another workspace");
+  if (quote.request.status !== "OPEN") throw new AppError("STATE_TRANSITION_INVALID", `Request is ${quote.request.status} — quote decisions closed`);
+  if (quote.status === "ACCEPTED") throw new AppError("CONFLICT", "Quote already accepted");
+  const updated = await prisma.quote.update({ where: { id: quoteId }, data: { status: decision } });
+  await audit({
+    orgId: actor.orgId, actor, action: `procurement.quote_${decision.toLowerCase()}`,
+    resourceType: "quote", resourceId: quoteId,
+    after: { status: decision, requestId: quote.requestId },
+    ip,
+  });
+  return updated;
+}
+
+/** Clone an RFQ into a fresh OPEN draft — reuses scope, budget and category. */
+export async function cloneRequest(requestId: string, actor: Actor, ip?: string) {
+  const src = await prisma.procurementRequest.findUnique({ where: { id: requestId } });
+  if (!src) throw new AppError("NOT_FOUND", "Procurement request not found");
+  if (src.orgId !== actor.orgId) throw new AppError("TENANT_ISOLATION", "Request belongs to another workspace");
+  const reference = `RFQ-${randomToken(3).toUpperCase().replace(/[^A-Z0-9]/g, "X").slice(0, 4)}-${String(Date.now()).slice(-4)}`;
+  const copy = await prisma.procurementRequest.create({
+    data: {
+      orgId: actor.orgId,
+      reference,
+      title: `${src.title} (copy)`,
+      description: src.description,
+      category: src.category,
+      quantity: src.quantity,
+      unit: src.unit,
+      budgetMinor: src.budgetMinor,
+      currency: src.currency,
+      status: "OPEN",
+      deadlineAt: src.deadlineAt ? new Date(Date.now() + 14 * 86_400_000) : null,
+      createdById: actor.id,
+    },
+  });
+  await audit({
+    orgId: actor.orgId, actor, action: "procurement.request_cloned",
+    resourceType: "procurement_request", resourceId: copy.id,
+    after: { reference, clonedFrom: src.reference },
+    ip,
+  });
+  return copy;
+}
+
+/** Cancel an open RFQ. Only the owning workspace, only while OPEN. */
+export async function cancelRequest(requestId: string, actor: Actor, ip?: string) {
+  const src = await prisma.procurementRequest.findUnique({ where: { id: requestId } });
+  if (!src) throw new AppError("NOT_FOUND", "Procurement request not found");
+  if (src.orgId !== actor.orgId) throw new AppError("TENANT_ISOLATION", "Request belongs to another workspace");
+  if (src.status !== "OPEN") throw new AppError("STATE_TRANSITION_INVALID", `Only OPEN requests can be cancelled (request is ${src.status})`);
+  await prisma.procurementRequest.update({ where: { id: requestId }, data: { status: "CANCELLED" } });
+  await prisma.quote.updateMany({ where: { requestId }, data: { status: "REJECTED" } });
+  await audit({
+    orgId: actor.orgId, actor, action: "procurement.request_cancelled",
+    resourceType: "procurement_request", resourceId: requestId,
+    before: { status: "OPEN" }, after: { status: "CANCELLED" },
+    ip,
+  });
+  await emitEvent({
+    topic: "procurement.request_cancelled", orgId: actor.orgId,
+    aggregateType: "procurement_request", aggregateId: requestId,
+    payload: { reference: src.reference },
+  });
+  return { status: "CANCELLED" };
+}
+
+/** Procurement pipeline statistics — real counts from the workspace. */
+export async function procurementStats(orgId: string) {
+  const [open, awarded, evaluation, quotesAwaiting] = await Promise.all([
+    prisma.procurementRequest.count({ where: { orgId, status: "OPEN" } }),
+    prisma.procurementRequest.count({ where: { orgId, status: "AWARDED" } }),
+    prisma.procurementRequest.count({ where: { orgId, status: "EVALUATION" } }),
+    prisma.quote.count({ where: { request: { orgId }, status: "SUBMITTED" } }),
+  ]);
+  return { open, evaluation, awarded, quotesAwaiting };
+}

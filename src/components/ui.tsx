@@ -33,11 +33,11 @@ export function Button({
   };
   const variants: Record<ButtonVariant, string> = {
     primary:
-      "text-[#08131C] bg-gradient-to-r from-[#45E4FF] to-[#27D7B0] hover:brightness-110 shadow-[0_4px_18px_-6px_rgba(69,228,255,0.55)] active:scale-[0.98]",
-    ghost: "text-[#B8C4DE] border border-[rgba(124,141,176,0.22)] hover:text-[#F2F6FF] hover:border-[rgba(69,228,255,0.4)] hover:bg-[rgba(69,228,255,0.05)]",
-    danger: "text-[#FF647C] border border-[rgba(255,100,124,0.35)] hover:bg-[rgba(255,100,124,0.1)]",
-    subtle: "text-[#B8C4DE] bg-[rgba(23,35,59,0.6)] hover:bg-[rgba(38,52,75,0.8)] hover:text-[#F2F6FF]",
-    gold: "text-[#1A1206] bg-gradient-to-r from-[#F2BC68] to-[#F3B84F] hover:brightness-105 active:scale-[0.98]",
+      "text-[#141007] bg-gradient-to-r from-[#E88A5C] to-[#58D9A0] hover:brightness-110 shadow-[0_4px_18px_-6px_rgba(232,138,92,0.55)] active:scale-[0.98]",
+    ghost: "text-[#C8CCBB] border border-[rgba(151,161,139,0.22)] hover:text-[#F5F2E8] hover:border-[rgba(232,138,92,0.4)] hover:bg-[rgba(232,138,92,0.05)]",
+    danger: "text-[#E4656F] border border-[rgba(228,101,111,0.35)] hover:bg-[rgba(228,101,111,0.1)]",
+    subtle: "text-[#C8CCBB] bg-[rgba(26,34,20,0.6)] hover:bg-[rgba(41,51,31,0.8)] hover:text-[#F5F2E8]",
+    gold: "text-[#1A1206] bg-gradient-to-r from-[#DCB264] to-[#DFA84E] hover:brightness-105 active:scale-[0.98]",
   };
   return (
     <button type={type} disabled={disabled || loading} onClick={onClick} className={`${base} ${sizes[size]} ${variants[variant]} ${className ?? ""}`}>
@@ -67,16 +67,16 @@ export function Panel({
   return (
     <section className={`panel panel-glow ${className ?? ""}`}>
       {(title || actions) && (
-        <header className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[rgba(124,141,176,0.12)]">
+        <header className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[rgba(151,161,139,0.12)]">
           <div className="flex items-center gap-3 min-w-0">
             {glyph && (
-              <span className="text-[#45E4FF]">
+              <span className="text-[#E88A5C]">
                 <Glyph name={glyph} size={17} />
               </span>
             )}
             <div className="min-w-0">
-              {title && <h2 className="font-display text-[14px] font-semibold tracking-wide text-[#F2F6FF] truncate">{title}</h2>}
-              {subtitle && <p className="text-[12px] text-[#7C8DB0] truncate">{subtitle}</p>}
+              {title && <h2 className="font-display text-[14px] font-semibold tracking-wide text-[#F5F2E8] truncate">{title}</h2>}
+              {subtitle && <p className="text-[12px] text-[#97A18B] truncate">{subtitle}</p>}
             </div>
           </div>
           {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
@@ -139,8 +139,8 @@ export function Field({
     <div>
       <label className="field-label">{label}</label>
       {children}
-      {hint && !error && <p className="mt-1 text-[11.5px] text-[#55648A]">{hint}</p>}
-      {error && <p className="mt-1 text-[11.5px] text-[#FF647C]">{error}</p>}
+      {hint && !error && <p className="mt-1 text-[11.5px] text-[#6E7A62]">{hint}</p>}
+      {error && <p className="mt-1 text-[11.5px] text-[#E4656F]">{error}</p>}
     </div>
   );
 }
@@ -159,7 +159,7 @@ export function Select({
   return (
     <select {...props} className={`field appearance-none ${props.className ?? ""}`}>
       {options.map((o) => (
-        <option key={o.value} value={o.value} className="bg-[#10172A]">
+        <option key={o.value} value={o.value} className="bg-[#121710]">
           {o.label}
         </option>
       ))}
@@ -180,23 +180,23 @@ export function Stat({
   accent?: "ion" | "plasma" | "solar" | "nebula" | "danger";
 }) {
   const accents = {
-    ion: "text-[#45E4FF]",
-    plasma: "text-[#27D7B0]",
-    solar: "text-[#F2BC68]",
-    nebula: "text-[#9B83FF]",
-    danger: "text-[#FF647C]",
+    ion: "text-[#E88A5C]",
+    plasma: "text-[#58D9A0]",
+    solar: "text-[#DCB264]",
+    nebula: "text-[#B49BD9]",
+    danger: "text-[#E4656F]",
   };
   return (
     <div className="panel px-4 py-3.5 flex flex-col gap-1.5">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold tracking-[0.08em] uppercase text-[#7C8DB0]">{label}</span>
+        <span className="text-[11px] font-semibold tracking-[0.08em] uppercase text-[#97A18B]">{label}</span>
         {glyph && <span className={accents[accent]}><Glyph name={glyph} size={15} /></span>}
       </div>
       <div className={`font-display text-[22px] font-semibold tabular ${accents[accent]}`}>
         {value}
-        {unit && <span className="text-[12px] font-medium text-[#7C8DB0] ml-1">{unit}</span>}
+        {unit && <span className="text-[12px] font-medium text-[#97A18B] ml-1">{unit}</span>}
       </div>
-      {detail && <p className="text-[11.5px] text-[#55648A] leading-snug">{detail}</p>}
+      {detail && <p className="text-[11.5px] text-[#6E7A62] leading-snug">{detail}</p>}
     </div>
   );
 }
@@ -206,10 +206,10 @@ export function Stat({
 export function EmptyState({ glyph = "orbit", title, detail, action }: { glyph?: GlyphName; title: string; detail?: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center py-14 text-center gap-3">
-      <span className="text-[#55648A]"><Glyph name={glyph} size={40} strokeWidth={1.2} /></span>
+      <span className="text-[#6E7A62]"><Glyph name={glyph} size={40} strokeWidth={1.2} /></span>
       <div>
-        <p className="font-display text-[15px] font-semibold text-[#B8C4DE]">{title}</p>
-        {detail && <p className="text-[12.5px] text-[#55648A] mt-1 max-w-sm">{detail}</p>}
+        <p className="font-display text-[15px] font-semibold text-[#C8CCBB]">{title}</p>
+        {detail && <p className="text-[12.5px] text-[#6E7A62] mt-1 max-w-sm">{detail}</p>}
       </div>
       {action}
     </div>
@@ -222,16 +222,16 @@ export function Skeleton({ h = 60 }: { h?: number }) {
 
 export function ErrorNote({ message, detail }: { message: string; detail?: string }) {
   return (
-    <div className="rounded-[10px] border border-[rgba(255,100,124,0.3)] bg-[rgba(255,100,124,0.06)] px-4 py-3 text-[12.5px] text-[#FF9DA9]">
+    <div className="rounded-[10px] border border-[rgba(228,101,111,0.3)] bg-[rgba(228,101,111,0.06)] px-4 py-3 text-[12.5px] text-[#EE9BA3]">
       <span className="font-semibold">{message}</span>
-      {detail && <p className="mt-1 text-[#FF647C]">{detail}</p>}
+      {detail && <p className="mt-1 text-[#E4656F]">{detail}</p>}
     </div>
   );
 }
 
 export function OkNote({ message }: { message: string }) {
   return (
-    <div className="rounded-[10px] border border-[rgba(53,201,149,0.3)] bg-[rgba(53,201,149,0.06)] px-4 py-3 text-[12.5px] text-[#7FDFC1]">
+    <div className="rounded-[10px] border border-[rgba(98,199,149,0.3)] bg-[rgba(98,199,149,0.06)] px-4 py-3 text-[12.5px] text-[#8FDCC0]">
       {message}
     </div>
   );
@@ -241,18 +241,18 @@ export function OkNote({ message }: { message: string }) {
 
 export function MonoId({ value, display }: { value: string; display?: number }) {
   const n = display ?? 8;
-  if (!value) return <span className="text-[#55648A]">—</span>;
+  if (!value) return <span className="text-[#6E7A62]">—</span>;
   const short = value.length <= n * 2 ? value : `${value.slice(0, n)}…${value.slice(-n)}`;
-  return <code className="mono text-[11.5px] text-[#68A9FF]">{short}</code>;
+  return <code className="mono text-[11.5px] text-[#82AEDC]">{short}</code>;
 }
 
 // ── Progress ──────────────────────────────────────────────────────────────────
 
 export function Progress({ value, accent = "ion", height = 6 }: { value: number; accent?: "ion" | "plasma" | "solar"; height?: number }) {
   const colors = {
-    ion: "from-[#45E4FF] to-[#27D7B0]",
-    plasma: "from-[#27D7B0] to-[#35C995]",
-    solar: "from-[#F2BC68] to-[#F3B84F]",
+    ion: "from-[#E88A5C] to-[#58D9A0]",
+    plasma: "from-[#58D9A0] to-[#62C795]",
+    solar: "from-[#DCB264] to-[#DFA84E]",
   };
   return (
     <div className="tick-scale rounded-full overflow-hidden" style={{ height }}>
@@ -287,7 +287,7 @@ export function Dialog({
           <DialogPrimitive.Portal forceMount>
             <DialogPrimitive.Overlay asChild forceMount>
               <motion.div
-                className="fixed inset-0 z-50 bg-[rgba(4,6,12,0.75)] backdrop-blur-sm"
+                className="fixed inset-0 z-50 bg-[rgba(6,8,4,0.75)] backdrop-blur-sm"
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
               />
@@ -302,11 +302,11 @@ export function Dialog({
               >
                 <div className="flex items-start justify-between gap-4 mb-4">
                   <div>
-                    <DialogPrimitive.Title className="font-display text-[17px] font-semibold text-[#F2F6FF]">{title}</DialogPrimitive.Title>
-                    {description && <DialogPrimitive.Description className="text-[12.5px] text-[#7C8DB0] mt-1">{description}</DialogPrimitive.Description>}
+                    <DialogPrimitive.Title className="font-display text-[17px] font-semibold text-[#F5F2E8]">{title}</DialogPrimitive.Title>
+                    {description && <DialogPrimitive.Description className="text-[12.5px] text-[#97A18B] mt-1">{description}</DialogPrimitive.Description>}
                   </div>
                   <DialogPrimitive.Close asChild>
-                    <button className="text-[#7C8DB0] hover:text-[#F2F6FF] transition-colors" aria-label="Close">
+                    <button className="text-[#97A18B] hover:text-[#F5F2E8] transition-colors" aria-label="Close">
                       <Glyph name="close" size={17} />
                     </button>
                   </DialogPrimitive.Close>
@@ -338,12 +338,12 @@ export function ToastStack({ toasts, onDismiss }: { toasts: ToastData[]; onDismi
             exit={{ opacity: 0, x: 40 }}
             transition={{ type: "spring", stiffness: 420, damping: 32 }}
             className={`panel px-4 py-3 cursor-pointer border-l-2 ${
-              t.kind === "ok" ? "border-l-[#35C995]" : t.kind === "err" ? "border-l-[#FF647C]" : "border-l-[#68A9FF]"
+              t.kind === "ok" ? "border-l-[#62C795]" : t.kind === "err" ? "border-l-[#E4656F]" : "border-l-[#82AEDC]"
             }`}
             onClick={() => onDismiss(t.id)}
           >
-            <p className="text-[13px] font-medium text-[#F2F6FF]">{t.message}</p>
-            {t.detail && <p className="text-[12px] text-[#7C8DB0] mt-0.5 whitespace-pre-wrap">{t.detail}</p>}
+            <p className="text-[13px] font-medium text-[#F5F2E8]">{t.message}</p>
+            {t.detail && <p className="text-[12px] text-[#97A18B] mt-0.5 whitespace-pre-wrap">{t.detail}</p>}
           </motion.div>
         ))}
       </AnimatePresence>
@@ -371,14 +371,14 @@ export function PageHeader({
     >
       <div className="flex items-center gap-4">
         {glyph && (
-          <span className="w-11 h-11 rounded-xl panel flex items-center justify-center text-[#45E4FF]">
+          <span className="w-11 h-11 rounded-xl panel flex items-center justify-center text-[#E88A5C]">
             <Glyph name={glyph} size={22} />
           </span>
         )}
         <div>
-          {breadcrumb && <p className="text-[11px] tracking-[0.14em] uppercase text-[#55648A] mb-0.5">{breadcrumb}</p>}
-          <h1 className="font-display text-[22px] font-semibold text-[#F2F6FF] leading-tight">{title}</h1>
-          {subtitle && <p className="text-[13px] text-[#7C8DB0] mt-0.5">{subtitle}</p>}
+          {breadcrumb && <p className="text-[11px] tracking-[0.14em] uppercase text-[#6E7A62] mb-0.5">{breadcrumb}</p>}
+          <h1 className="font-display text-[22px] font-semibold text-[#F5F2E8] leading-tight">{title}</h1>
+          {subtitle && <p className="text-[13px] text-[#97A18B] mt-0.5">{subtitle}</p>}
         </div>
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}

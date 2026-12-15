@@ -14,6 +14,7 @@ import { ObligationGraph, SettlementPulse, VerificationScorecard, ProofConstella
 import { TransactionInspector, ActivityTimeline } from "@/components/widgets2";
 import { Glyph } from "@/components/glyphs";
 import { toast } from "@/components/shell";
+import { ScoreRing, CopyButton, Countdown } from "@/components/bits";
 import { feedbackTone } from "@/lib/stores";
 import { formatMinor } from "@/lib/money";
 import { executorLabel } from "@/lib/labels";
@@ -22,6 +23,7 @@ interface AgreementDetail {
   agreement: {
     id: string; reference: string; title: string; description: string; status: string; statusReason: string;
     totalMinor: string; currency: string; revision: number; executor: string;
+    expiryAt?: string | null;
     buyerOrg: { id: string; name: string }; supplierOrg: { id: string; name: string }; verifierOrg?: { id: string; name: string } | null;
     obligations: {
       id: string; key: string; title: string; description: string; kind: string; status: string; statusReason: string;
@@ -40,6 +42,7 @@ interface AgreementDetail {
     obligation: { key: string; title: string };
     evidences: { id: string; kind: string; title: string; status: string; contentHash: string; requirementKey: string; issuerOrgId: string; content: string }[];
   }[];
+  revisions: { id: string; revision: number; changeNote: string; createdAt: string }[];
 }
 
 export default function AgreementDetailPage() {
@@ -48,6 +51,7 @@ export default function AgreementDetailPage() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [disputeOpen, setDisputeOpen] = useState(false);
   const [evidenceFor, setEvidenceFor] = useState<string | null>(null);
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
 
   const { data, isLoading, error } = useQuery<AgreementDetail>({
     queryKey: ["agreement", params.id],
@@ -82,6 +86,14 @@ export default function AgreementDetailPage() {
     enabled: !!data && !!selectedKey,
   });
 
+  // Settlement fee disclosure — same figure the settlement engine enforces.
+  const health = useQuery<{ settlementFeeBps: number }>({
+    queryKey: ["health"],
+    queryFn: () => api.get("/api/v1/public/health"),
+    staleTime: 60_000,
+  });
+  const feeBps = health.data?.settlementFeeBps ?? 0;
+
   if (isLoading) return <Skeleton h={400} />;
   if (error || !data) return <ErrorNote message="Agreement unavailable" detail={(error as Error)?.message} />;
 
@@ -97,6 +109,20 @@ export default function AgreementDetailPage() {
 
   const milestones = a.obligations.filter((o) => o.kind === "PAYMENT_MILESTONE");
 
+  // Agreement health — computed from real obligation state, not vibes.
+  const all = a.obligations;
+  const healthScore = all.length === 0 ? 0 : Math.round(
+    (all.reduce((sum, o) => {
+      if (o.status === "RELEASED") return sum + 1;
+      if (["VERIFIED", "AUTHORIZED"].includes(o.status)) return sum + 0.85;
+      if (["IN_REVIEW", "EVIDENCE_SUBMITTED"].includes(o.status)) return sum + 0.6;
+      if (o.status === "READY" || o.status === "IN_PROGRESS") return sum + 0.4;
+      if (o.status === "DISPUTED") return sum + 0.1;
+      return sum + 0.25;
+    }, 0) / all.length) * 100
+  );
+  const healthAccent = healthScore >= 80 ? "#58D9A0" : healthScore >= 50 ? "#DCB264" : "#E4656F";
+
   return (
     <div>
       <PageHeader
@@ -107,6 +133,8 @@ export default function AgreementDetailPage() {
         actions={
           <>
             <StateChip state={a.status} pulse={["EVIDENCE_SUBMITTED", "IN_REVIEW", "AUTHORIZED", "PENDING_ACCEPTANCE"].includes(a.status)} />
+            {a.expiryAt && a.status !== "COMPLETED" && a.status !== "CANCELLED" && <Countdown to={a.expiryAt} label="expired" />}
+            <Button size="sm" variant="ghost" glyph="audit" onClick={() => setRevisionsOpen(true)}>Revisions ({data.revisions.length})</Button>
             <Button size="sm" variant="ghost" glyph="dispute" onClick={() => setDisputeOpen(true)}>Open dispute</Button>
           </>
         }
@@ -118,10 +146,10 @@ export default function AgreementDetailPage() {
 
       {/* Lifecycle actions */}
       <div className="panel panel-glow px-5 py-4 mb-6 flex flex-wrap items-center gap-2.5">
-        <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-[#55648A] mr-1">Lifecycle</span>
+        <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-[#6E7A62] mr-1">Lifecycle</span>
         <LifecycleActions a={a} onAct={(path, body) => act.mutate({ path, body })} busy={act.isPending} />
         <span className="flex-1" />
-        <span className="text-[11px] text-[#55648A]">{executorLabel(a.executor)}</span>
+        <span className="text-[11px] text-[#6E7A62]">{executorLabel(a.executor)}</span>
       </div>
 
       <div className="grid xl:grid-cols-3 gap-4">
@@ -130,10 +158,10 @@ export default function AgreementDetailPage() {
           <Panel title="Obligation graph" glyph="orbit" subtitle="Click a milestone to inspect evidence and settlement state">
             <ObligationGraph obligations={obligations} selectedKey={selectedKey ?? undefined} onSelect={setSelectedKey} />
             <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-              <div className="panel px-3 py-2"><span className="text-[#55648A]">Escrow funded</span><p className="tabular text-[#27D7B0]">{a.escrow ? `${formatMinor(a.escrow.fundedMinor, "XLM")} XLM` : "—"}</p></div>
-              <div className="panel px-3 py-2"><span className="text-[#55648A]">Released</span><p className="tabular text-[#35C995]">{a.escrow ? `${formatMinor(a.escrow.releasedMinor, "XLM")} XLM` : "—"}</p></div>
-              <div className="panel px-3 py-2"><span className="text-[#55648A]">Remaining</span><p className="tabular text-[#F2BC68]">{escrowRemaining ? `${escrowRemaining} XLM` : "—"}</p></div>
-              <div className="panel px-3 py-2"><span className="text-[#55648A]">Escrow</span><p className="mono text-[10.5px] text-[#68A9FF]">{a.escrow ? `${a.escrow.address.slice(0, 10)}…` : "not provisioned"}</p></div>
+              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Escrow funded</span><p className="tabular text-[#58D9A0]">{a.escrow ? `${formatMinor(a.escrow.fundedMinor, "XLM")} XLM` : "—"}</p></div>
+              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Released</span><p className="tabular text-[#62C795]">{a.escrow ? `${formatMinor(a.escrow.releasedMinor, "XLM")} XLM` : "—"}</p></div>
+              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Remaining</span><p className="tabular text-[#DCB264]">{escrowRemaining ? `${escrowRemaining} XLM` : "—"}</p></div>
+              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Escrow</span><p className="mono text-[10.5px] text-[#82AEDC]">{a.escrow ? `${a.escrow.address.slice(0, 10)}…` : "not provisioned"}</p></div>
             </div>
           </Panel>
 
@@ -143,8 +171,8 @@ export default function AgreementDetailPage() {
               <Panel title={`${selected.key} — ${selected.title}`} glyph="obligation" subtitle={`${formatMinor(selected.allocationMinor, "XLM")} XLM allocation · ${selected.status}`}>
                 <div className="grid lg:grid-cols-2 gap-4">
                   <div className="flex flex-col gap-3">
-                    <p className="text-[12.5px] text-[#B8C4DE]">{selected.description || "No acceptance conditions recorded."}</p>
-                    {selected.statusReason && <p className="text-[11.5px] text-[#7C8DB0]">{selected.statusReason}</p>}
+                    <p className="text-[12.5px] text-[#C8CCBB]">{selected.description || "No acceptance conditions recorded."}</p>
+                    {selected.statusReason && <p className="text-[11.5px] text-[#97A18B]">{selected.statusReason}</p>}
                     <EvidenceReqs reqs={JSON.parse(selected.evidenceReq || "[]")} bundles={selectedBundles} onOpenSubmit={() => setEvidenceFor(selected.id)} />
                     <ObligationActions
                       selected={selected}
@@ -172,19 +200,25 @@ export default function AgreementDetailPage() {
             {a.instructions.length === 0 && <EmptyState glyph="settlement" title="No financial instructions yet" detail="Funding and release instructions appear here with their on-chain confirmation." />}
             <div className="flex flex-col gap-3">
               {a.instructions.map((ins) => (
-                <div key={ins.id} className="rounded-[12px] border border-[rgba(124,141,176,0.14)] bg-[rgba(8,11,22,0.5)] p-4">
+                <div key={ins.id} className="rounded-[12px] border border-[rgba(151,161,139,0.14)] bg-[rgba(11,14,9,0.5)] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2.5">
                       <span className={`chip ${ins.direction === "FUND" ? "chip-ready" : ins.direction === "REFUND" ? "chip-hold" : "chip-verified"}`}>
                         <Glyph name={ins.direction === "FUND" ? "escrow" : ins.direction === "REFUND" ? "liquidity" : "settlement"} size={12} />
                         {ins.direction}{ins.obligation ? ` · ${ins.obligation.key}` : ""}
                       </span>
-                      <span className="tabular text-[14px] text-[#F2F6FF]">{formatMinor(ins.amountMinor, "XLM")} XLM</span>
+                      <span className="tabular text-[14px] text-[#F5F2E8]">{formatMinor(ins.amountMinor, "XLM")} XLM</span>
                     </div>
                     <StateChip state={ins.status} pulse={["SUBMITTED", "PENDING", "AUTHORIZED"].includes(ins.status)} />
                   </div>
                   <SettlementPulse status={ins.status} txHash={ins.txHash || undefined} executor={executorLabel(a.executor)} />
-                  {ins.statusReason && ins.status === "FAILED" && <p className="mt-2 text-[11.5px] text-[#FF647C]">{ins.statusReason}</p>}
+                  {ins.direction === "RELEASE" && (
+                    <p className="mt-2 text-[11px] text-[#97A18B] flex flex-wrap items-center gap-1.5">
+                      <Glyph name="pulse" size={12} className="text-[#DCB264]" />
+                      Settlement fee at current policy: <span className="tabular text-[#DCB264]">{formatMinor((BigInt(ins.amountMinor) * BigInt(feeBps) / 10000n).toString(), "XLM")} XLM</span> ({(feeBps / 100).toFixed(2)}%) · net to supplier <span className="tabular text-[#62C795]">{formatMinor((BigInt(ins.amountMinor) - BigInt(ins.amountMinor) * BigInt(feeBps) / 10000n).toString(), "XLM")} XLM</span>
+                    </p>
+                  )}
+                  {ins.statusReason && ins.status === "FAILED" && <p className="mt-2 text-[11.5px] text-[#E4656F]">{ins.statusReason}</p>}
                   {ins.receipt && (
                     <div className="mt-3">
                       <TransactionInspector
@@ -224,16 +258,27 @@ export default function AgreementDetailPage() {
 
         {/* Right column */}
         <div className="flex flex-col gap-4">
+          <Panel title="Agreement health" glyph="pulse" subtitle="Weighted by obligation progress — released counts fully, disputes weigh most">
+            <div className="flex items-center gap-5">
+              <ScoreRing value={healthScore} accent={healthAccent} label="health" />
+              <ul className="text-[12px] flex flex-col gap-1.5">
+                <li className="flex justify-between gap-6"><span className="text-[#97A18B]">Obligations</span><span className="tabular text-[#F5F2E8]">{all.length}</span></li>
+                <li className="flex justify-between gap-6"><span className="text-[#97A18B]">Released</span><span className="tabular text-[#62C795]">{all.filter((o) => o.status === "RELEASED").length}</span></li>
+                <li className="flex justify-between gap-6"><span className="text-[#97A18B]">In verification</span><span className="tabular text-[#DCB264]">{all.filter((o) => ["IN_REVIEW", "EVIDENCE_SUBMITTED"].includes(o.status)).length}</span></li>
+                <li className="flex justify-between gap-6"><span className="text-[#97A18B]">Disputed</span><span className="tabular text-[#E4656F]">{all.filter((o) => o.status === "DISPUTED").length}</span></li>
+              </ul>
+            </div>
+          </Panel>
           {selected && eligibility.data && <VerificationScorecard checks={eligibility.data.checks} title={`Release eligibility — ${selected.key}`} />}
           <Panel title="Financial activity" glyph="pulse">
             <ActivityTimeline events={data.activity.events} max={10} />
           </Panel>
           <Panel title="Participants" glyph="counterparty">
             <div className="flex flex-col gap-2.5 text-[12.5px]">
-              <Row label="Buyer" value={a.buyerOrg.name} glyph="organization" color="#45E4FF" />
-              <Row label="Supplier" value={a.supplierOrg.name} glyph="organization" color="#27D7B0" />
-              {a.verifierOrg && <Row label="Verifier" value={a.verifierOrg.name} glyph="verification" color="#9B83FF" />}
-              {a.escrow && <Row label="Escrow (Stellar)" value={`${a.escrow.address.slice(0, 14)}…`} glyph="escrow" color="#F2BC68" />}
+              <Row label="Buyer" value={a.buyerOrg.name} glyph="organization" color="#E88A5C" />
+              <Row label="Supplier" value={a.supplierOrg.name} glyph="organization" color="#58D9A0" />
+              {a.verifierOrg && <Row label="Verifier" value={a.verifierOrg.name} glyph="verification" color="#B49BD9" />}
+              {a.escrow && <Row label="Escrow (Stellar)" value={`${a.escrow.address.slice(0, 14)}…`} glyph="escrow" color="#DCB264" />}
             </div>
           </Panel>
         </div>
@@ -241,7 +286,31 @@ export default function AgreementDetailPage() {
 
       <SubmitEvidenceDialog obligationId={evidenceFor} requirements={selected?.evidenceReq ?? "[]"} onClose={() => setEvidenceFor(null)} />
       <DisputeDialog obligationId={selected?.id} onClose={() => setDisputeOpen(false)} open={disputeOpen} obligations={a.obligations} />
+      <RevisionsDialog open={revisionsOpen} onClose={() => setRevisionsOpen(false)} revisions={data.revisions} />
     </div>
+  );
+}
+
+// ── Revision history — full canonical snapshots, diffable audit trail ─────────
+function RevisionsDialog({ open, onClose, revisions }: { open: boolean; onClose: () => void; revisions: { id: string; revision: number; changeNote: string; createdAt: string }[] }) {
+  return (
+    <Dialog open={open} onOpenChange={onClose} title="Revision history" description="Every amendment stores a canonical snapshot with a change note — the audit trail of who changed what, when.">
+      {revisions.length === 0 ? (
+        <p className="text-[12.5px] text-[#97A18B]">No revisions recorded — this agreement has never been amended.</p>
+      ) : (
+        <ul className="flex flex-col gap-2.5">
+          {revisions.map((r) => (
+            <li key={r.id} className="panel px-4 py-3 flex items-start gap-3">
+              <span className="chip chip-neutral shrink-0">rev {r.revision}</span>
+              <div className="min-w-0">
+                <p className="text-[12.5px] text-[#F5F2E8]">{r.changeNote || "No change note recorded."}</p>
+                <p className="text-[11px] text-[#6E7A62] mt-0.5">{new Date(r.createdAt).toLocaleString()}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Dialog>
   );
 }
 
@@ -249,8 +318,8 @@ function Row({ label, value, glyph, color }: { label: string; value: string; gly
   return (
     <div className="flex items-center gap-2.5">
       <Glyph name={glyph} size={15} className="shrink-0" />
-      <span className="text-[#7C8DB0] w-28">{label}</span>
-      <span className="text-[#F2F6FF] truncate">{value}</span>
+      <span className="text-[#97A18B] w-28">{label}</span>
+      <span className="text-[#F5F2E8] truncate">{value}</span>
     </div>
   );
 }
@@ -271,10 +340,10 @@ function LifecycleActions({ a, onAct, busy }: { a: AgreementDetail["agreement"];
         <ExecuteFundButton agreementId={a.id} onAct={onAct} busy={busy} />
       )}
       {(a.status === "FUNDED" || a.status === "SETTLING") && (
-        <span className="text-[11.5px] text-[#7C8DB0]">Escrow funded — satisfy milestone evidence, verify, then authorize release.</span>
+        <span className="text-[11.5px] text-[#97A18B]">Escrow funded — satisfy milestone evidence, verify, then authorize release.</span>
       )}
       {["COMPLETED", "CANCELLED", "EXPIRED"].includes(a.status) && (
-        <span className="text-[11.5px] text-[#7C8DB0]">This agreement is closed. History remains inspectable above.</span>
+        <span className="text-[11.5px] text-[#97A18B]">This agreement is closed. History remains inspectable above.</span>
       )}
     </>
   );
@@ -324,10 +393,10 @@ function ObligationActions({
         </Button>
       )}
       {state === "AUTHORIZED" && (
-        <span className="text-[11.5px] text-[#9B83FF] flex items-center gap-1.5"><Glyph name="authorization" size={13} /> Authorized — execute from the instruction below</span>
+        <span className="text-[11.5px] text-[#B49BD9] flex items-center gap-1.5"><Glyph name="authorization" size={13} /> Authorized — execute from the instruction below</span>
       )}
       {["DISPUTED", "ON_HOLD"].includes(state) && (
-        <span className="text-[11.5px] text-[#F3B84F] flex items-center gap-1.5"><Glyph name="dispute" size={13} /> Dispute workflow in progress — funds held for this milestone only</span>
+        <span className="text-[11.5px] text-[#DFA84E] flex items-center gap-1.5"><Glyph name="dispute" size={13} /> Dispute workflow in progress — funds held for this milestone only</span>
       )}
     </div>
   );
@@ -343,14 +412,14 @@ function EvidenceReqs({ reqs, bundles, onOpenSubmit }: { reqs: { key: string; ki
           const ok = provided.has(r.key);
           return (
             <div key={r.key} className="flex items-center gap-2 text-[12px]">
-              <span className={ok ? "text-[#35C995]" : "text-[#F3B84F]"}><Glyph name={ok ? "check" : "evidence"} size={13} /></span>
-              <span className="mono text-[10px] text-[#55648A]">{r.kind}</span>
-              <span className="text-[#B8C4DE]">{r.title}</span>
-              <span className="ml-auto text-[10.5px] text-[#55648A]">{ok ? "provided" : r.required ? "required" : "optional"}</span>
+              <span className={ok ? "text-[#62C795]" : "text-[#DFA84E]"}><Glyph name={ok ? "check" : "evidence"} size={13} /></span>
+              <span className="mono text-[10px] text-[#6E7A62]">{r.kind}</span>
+              <span className="text-[#C8CCBB]">{r.title}</span>
+              <span className="ml-auto text-[10.5px] text-[#6E7A62]">{ok ? "provided" : r.required ? "required" : "optional"}</span>
             </div>
           );
         })}
-        {reqs.length === 0 && <p className="text-[11.5px] text-[#55648A]">No structured requirements — free-form evidence accepted.</p>}
+        {reqs.length === 0 && <p className="text-[11.5px] text-[#6E7A62]">No structured requirements — free-form evidence accepted.</p>}
         <Button size="sm" variant="ghost" glyph="evidence" className="mt-1 w-fit" onClick={onOpenSubmit}>Submit proof bundle</Button>
       </div>
     </div>

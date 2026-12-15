@@ -36,16 +36,16 @@ function Core({ intensity }: { intensity: number }) {
         <icosahedronGeometry args={[1.05, 2]} />
         <meshStandardMaterial
           color="#12233B"
-          emissive={new THREE.Color("#45E4FF")}
+          emissive={new THREE.Color("#E88A5C")}
           emissiveIntensity={0.5 + intensity * 0.5}
           wireframe
         />
       </mesh>
       <mesh>
         <sphereGeometry args={[0.72, 32, 32]} />
-        <meshStandardMaterial color="#0C1220" emissive={new THREE.Color("#27D7B0")} emissiveIntensity={0.35 + intensity * 0.6} />
+        <meshStandardMaterial color="#0F130B" emissive={new THREE.Color("#58D9A0")} emissiveIntensity={0.35 + intensity * 0.6} />
       </mesh>
-      <pointLight position={[0, 0, 0]} intensity={intensity * 8 + 4} color="#45E4FF" distance={12} />
+      <pointLight position={[0, 0, 0]} intensity={intensity * 8 + 4} color="#E88A5C" distance={12} />
     </group>
   );
 }
@@ -84,7 +84,7 @@ function ParticipantNode({
     <group ref={ref}>
       <mesh>
         <sphereGeometry args={[size, 20, 20]} />
-        <meshStandardMaterial color="#0C1220" emissive={new THREE.Color(color)} emissiveIntensity={active ? 1.6 : 0.7} />
+        <meshStandardMaterial color="#0F130B" emissive={new THREE.Color(color)} emissiveIntensity={active ? 1.6 : 0.7} />
       </mesh>
       {active && <pointLight intensity={2} color={color} distance={4} />}
     </group>
@@ -115,11 +115,11 @@ function TransactionPath({ progress }: { progress: number }) {
   const lineGeo = useMemo(() => new THREE.BufferGeometry().setFromPoints(curve.getPoints(80)), [curve]);
   return (
     <group>
-      <primitive object={new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: "#27D7B0", transparent: true, opacity: progress > 0 ? 0.6 : 0.22 }))} />
+      <primitive object={new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: "#58D9A0", transparent: true, opacity: progress > 0 ? 0.6 : 0.22 }))} />
       {progress > 0 && (
         <mesh ref={ref}>
           <sphereGeometry args={[0.11, 12, 12]} />
-          <meshStandardMaterial color="#27D7B0" emissive={new THREE.Color("#27D7B0")} emissiveIntensity={3} />
+          <meshStandardMaterial color="#58D9A0" emissive={new THREE.Color("#58D9A0")} emissiveIntensity={3} />
         </mesh>
       )}
     </group>
@@ -134,16 +134,16 @@ function Scene({ data, quality }: { data: OrbitData; quality: "full" | "reduced"
       <ambientLight intensity={0.5} />
       <directionalLight position={[6, 8, 4]} intensity={0.6} />
       <Core intensity={intensity} />
-      <OrbitRing radius={2.6} tilt={0.5} color="#45E4FF" dashes />
-      <OrbitRing radius={3.8} tilt={-0.35} color="#9B83FF" dashes />
-      <OrbitRing radius={5.0} tilt={0.15} color="#26344B" />
+      <OrbitRing radius={2.6} tilt={0.5} color="#E88A5C" dashes />
+      <OrbitRing radius={3.8} tilt={-0.35} color="#B49BD9" dashes />
+      <OrbitRing radius={5.0} tilt={0.15} color="#29331F" />
       {participants.map((p, i) => (
         <ParticipantNode
           key={p.id}
           radius={2.6 + (i % 3) * 1.2}
           angle0={(i / Math.max(1, participants.length)) * Math.PI * 2}
           speed={0.22 + i * 0.04}
-          color={p.kind === "SUPPLIER" ? "#27D7B0" : p.kind === "VERIFIER" ? "#9B83FF" : "#45E4FF"}
+          color={p.kind === "SUPPLIER" ? "#58D9A0" : p.kind === "VERIFIER" ? "#B49BD9" : "#E88A5C"}
           size={0.16 + (i % 2) * 0.05}
           active={i < data.fundedCount}
         />
@@ -176,18 +176,18 @@ export default function OrbitEngine({ data, height = 300 }: { data: OrbitData; h
       <div className="orbit-frame w-full flex items-center justify-center" style={{ height }}>
         <div className="text-center">
           <div className="relative mx-auto w-36 h-36">
-            <div className="absolute inset-0 rounded-full border border-[rgba(69,228,255,0.25)]" />
-            <div className="absolute inset-3 rounded-full border border-[rgba(155,131,255,0.25)] rotate-45" />
+            <div className="absolute inset-0 rounded-full border border-[rgba(232,138,92,0.25)]" />
+            <div className="absolute inset-3 rounded-full border border-[rgba(180,155,217,0.25)] rotate-45" />
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-12 h-12 rounded-full bg-[#12233B] border border-[#45E4FF] shadow-[0_0_24px_rgba(69,228,255,0.4)]" />
+              <div className="w-12 h-12 rounded-full bg-[#12233B] border border-[#E88A5C] shadow-[0_0_24px_rgba(232,138,92,0.4)]" />
             </div>
-            <div className="absolute -top-1 left-1/2 w-2.5 h-2.5 rounded-full bg-[#27D7B0] shadow-[0_0_10px_#27D7B0]" />
-            <div className="absolute bottom-2 -right-1 w-2.5 h-2.5 rounded-full bg-[#9B83FF] shadow-[0_0_10px_#9B83FF]" />
+            <div className="absolute -top-1 left-1/2 w-2.5 h-2.5 rounded-full bg-[#58D9A0] shadow-[0_0_10px_58D9A0]" />
+            <div className="absolute bottom-2 -right-1 w-2.5 h-2.5 rounded-full bg-[#B49BD9] shadow-[0_0_10px_B49BD9]" />
           </div>
-          <p className="mt-4 text-[11.5px] text-[#7C8DB0]">
+          <p className="mt-4 text-[11.5px] text-[#97A18B]">
             Settlement core · {data.fundedCount} funded orbits · {data.releasedCount} settled pathways
           </p>
-          <p className="mt-1 text-[10.5px] text-[#55648A]">Static quality tier (mobile, reduced motion or WebGL unavailable)</p>
+          <p className="mt-1 text-[10.5px] text-[#6E7A62]">Static quality tier (mobile, reduced motion or WebGL unavailable)</p>
         </div>
       </div>
     );
@@ -199,8 +199,8 @@ export default function OrbitEngine({ data, height = 300 }: { data: OrbitData; h
         <Scene data={data} quality="full" />
       </Canvas>
       <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between pointer-events-none">
-        <span className="text-[10.5px] text-[#55648A] mono">ORBIT ENGINE · LIVE STATE</span>
-        <span className="text-[10.5px] text-[#55648A] mono">
+        <span className="text-[10.5px] text-[#6E7A62] mono">ORBIT ENGINE · LIVE STATE</span>
+        <span className="text-[10.5px] text-[#6E7A62] mono">
           {data.fundedCount} funded · {data.verifiedCount} verified · {data.releasedCount} released · {data.disputedCount} disputed
         </span>
       </div>

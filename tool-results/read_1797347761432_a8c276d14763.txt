@@ -1,0 +1,462 @@
+     1→"use client";
+     2→
+     3→// Agreement detail — the proof-carrying transaction surface.
+     4→// Obligation graph, evidence bundles, authorization gates, settlement actions,
+     5→// dispute workflow, receipts and activity — everything connected.
+     6→
+     7→import React, { useState } from "react";
+     8→import Link from "next/link";
+     9→import { useParams } from "next/navigation";
+    10→import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+    11→import { api, ApiError } from "@/lib/api-client";
+    12→import { PageHeader, Panel, Button, StateChip, Skeleton, ErrorNote, OkNote, Field, Input, Textarea, Select, Dialog, Rise, MonoId, EmptyState } from "@/components/ui";
+    13→import { ObligationGraph, SettlementPulse, VerificationScorecard, ProofConstellation } from "@/components/widgets";
+    14→import { TransactionInspector, ActivityTimeline } from "@/components/widgets2";
+    15→import { Glyph } from "@/components/glyphs";
+    16→import { toast } from "@/components/shell";
+    17→import { feedbackTone } from "@/lib/stores";
+    18→import { formatMinor } from "@/lib/money";
+    19→import { executorLabel } from "@/lib/labels";
+    20→
+    21→interface AgreementDetail {
+    22→  agreement: {
+    23→    id: string; reference: string; title: string; description: string; status: string; statusReason: string;
+    24→    totalMinor: string; currency: string; revision: number; executor: string;
+    25→    buyerOrg: { id: string; name: string }; supplierOrg: { id: string; name: string }; verifierOrg?: { id: string; name: string } | null;
+    26→    obligations: {
+    27→      id: string; key: string; title: string; description: string; kind: string; status: string; statusReason: string;
+    28→      allocationMinor: string; releasedMinor: string; dependsOn: string; evidenceReq: string; dueAt?: string;
+    29→    }[];
+    30→    escrow: { id: string; address: string; status: string; fundedMinor: string; releasedMinor: string; refundedMinor: string; executor: string } | null;
+    31→    instructions: {
+    32→      id: string; direction: string; amountMinor: string; status: string; statusReason: string; txHash: string;
+    33→      obligation?: { key: string } | null; createdAt: string; confirmedAt?: string; idempotencyKey: string;
+    34→      receipt?: { txHash: string; ledger: number; fromAddress: string; toAddress: string; memo: string; issuedAt: string } | null;
+    35→    }[];
+    36→  };
+    37→  activity: { events: { id: string; topic: string; createdAt: string; payload: Record<string, unknown>; aggregateType?: string }[] };
+    38→  bundles: {
+    39→    id: string; name: string; status: string; completeness: number; obligationId: string;
+    40→    obligation: { key: string; title: string };
+    41→    evidences: { id: string; kind: string; title: string; status: string; contentHash: string; requirementKey: string; issuerOrgId: string; content: string }[];
+    42→  }[];
+    43→}
+    44→
+    45→export default function AgreementDetailPage() {
+    46→  const params = useParams<{ id: string }>();
+    47→  const qc = useQueryClient();
+    48→  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+    49→  const [disputeOpen, setDisputeOpen] = useState(false);
+    50→  const [evidenceFor, setEvidenceFor] = useState<string | null>(null);
+    51→
+    52→  const { data, isLoading, error } = useQuery<AgreementDetail>({
+    53→    queryKey: ["agreement", params.id],
+    54→    queryFn: () => api.get(`/api/v1/agreements/${params.id}`),
+    55→    refetchInterval: 15000,
+    56→  });
+    57→
+    58→  const act = useMutation({
+    59→    mutationFn: ({ path, body }: { path: string; body?: unknown }) => api.post(path, body),
+    60→    onSuccess: (r, v) => {
+    61→      feedbackTone("confirm");
+    62→      const res = r as Record<string, unknown>;
+    63→      toast(
+    64→        "ok",
+    65→        actionLabel(v.path),
+    66→        res.txHash ? `Stellar testnet tx ${String(res.txHash).slice(0, 18)}…` : typeof res.status === "string" ? `State: ${res.status}` : undefined
+    67→      );
+    68→      qc.invalidateQueries({ queryKey: ["agreement", params.id] });
+    69→      qc.invalidateQueries({ queryKey: ["agreements"] });
+    70→    },
+    71→    onError: (e) => {
+    72→      feedbackTone("error");
+    73→      const apiErr = e as ApiError;
+    74→      const checks = (apiErr.details as { checks?: { name: string; passed: boolean; detail: string }[] })?.checks;
+    75→      toast("err", actionLabel(apiErr.message.includes("eligible") ? "settlement.ineligible" : "action"), apiErr.message + (checks ? ` — failed: ${checks.filter((c) => !c.passed).map((c) => c.name).join(", ")}` : ""));
+    76→    },
+    77→  });
+    78→
+    79→  const eligibility = useQuery<{ eligible: boolean; checks: { name: string; passed: boolean; detail: string }[] }>({
+    80→    queryKey: ["eligibility", selectedKey],
+    81→    queryFn: () => api.post("/api/v1/settlement/eligibility", { obligationId: data!.agreement.obligations.find((o) => o.key === selectedKey)!.id }),
+    82→    enabled: !!data && !!selectedKey,
+    83→  });
+    84→
+    85→  if (isLoading) return <Skeleton h={400} />;
+    86→  if (error || !data) return <ErrorNote message="Agreement unavailable" detail={(error as Error)?.message} />;
+    87→
+    88→  const a = data.agreement;
+    89→  const obligations = a.obligations.map((o) => ({
+    90→    id: o.id, key: o.key, title: o.title, status: o.status,
+    91→    allocationMinor: o.allocationMinor, dependsOn: JSON.parse(o.dependsOn || "[]") as string[],
+    92→  }));
+    93→  const selected = a.obligations.find((o) => o.key === selectedKey);
+    94→  const selectedBundles = data.bundles.filter((b) => selected && b.obligationId === selected.id);
+    95→  const escrowRemaining = a.escrow ? formatMinor(BigInt(a.escrow.fundedMinor) - BigInt(a.escrow.releasedMinor) - BigInt(a.escrow.refundedMinor) < 0n ? "0" : (BigInt(a.escrow.fundedMinor) - BigInt(a.escrow.releasedMinor) - BigInt(a.escrow.refundedMinor)).toString(), "XLM") : null;
+    96→  const isBuyer = true; // role-driven actions resolved server-side; UI affordances assume admin/buyer workspace
+    97→
+    98→  const milestones = a.obligations.filter((o) => o.kind === "PAYMENT_MILESTONE");
+    99→
+   100→  return (
+   101→    <div>
+   102→      <PageHeader
+   103→        glyph="agreement"
+   104→        breadcrumb="Agreement Studio"
+   105→        title={`${a.reference} · ${a.title}`}
+   106→        subtitle={`Rev ${a.revision} · ${formatMinor(a.totalMinor, a.currency)} ${a.currency} · ${a.buyerOrg.name} → ${a.supplierOrg.name}${a.verifierOrg ? ` · verifier ${a.verifierOrg.name}` : ""}`}
+   107→        actions={
+   108→          <>
+   109→            <StateChip state={a.status} pulse={["EVIDENCE_SUBMITTED", "IN_REVIEW", "AUTHORIZED", "PENDING_ACCEPTANCE"].includes(a.status)} />
+   110→            <Button size="sm" variant="ghost" glyph="dispute" onClick={() => setDisputeOpen(true)}>Open dispute</Button>
+   111→          </>
+   112→        }
+   113→      />
+   114→
+   115→      {a.statusReason && (
+   116→        <Rise className="mb-4"><OkNote message={a.statusReason} /></Rise>
+   117→      )}
+   118→
+   119→      {/* Lifecycle actions */}
+   120→      <div className="panel panel-glow px-5 py-4 mb-6 flex flex-wrap items-center gap-2.5">
+   121→        <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-[#6E7A62] mr-1">Lifecycle</span>
+   122→        <LifecycleActions a={a} onAct={(path, body) => act.mutate({ path, body })} busy={act.isPending} />
+   123→        <span className="flex-1" />
+   124→        <span className="text-[11px] text-[#6E7A62]">{executorLabel(a.executor)}</span>
+   125→      </div>
+   126→
+   127→      <div className="grid xl:grid-cols-3 gap-4">
+   128→        <div className="xl:col-span-2 flex flex-col gap-4">
+   129→          {/* Obligation graph */}
+   130→          <Panel title="Obligation graph" glyph="orbit" subtitle="Click a milestone to inspect evidence and settlement state">
+   131→            <ObligationGraph obligations={obligations} selectedKey={selectedKey ?? undefined} onSelect={setSelectedKey} />
+   132→            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+   133→              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Escrow funded</span><p className="tabular text-[#58D9A0]">{a.escrow ? `${formatMinor(a.escrow.fundedMinor, "XLM")} XLM` : "—"}</p></div>
+   134→              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Released</span><p className="tabular text-[#62C795]">{a.escrow ? `${formatMinor(a.escrow.releasedMinor, "XLM")} XLM` : "—"}</p></div>
+   135→              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Remaining</span><p className="tabular text-[#DCB264]">{escrowRemaining ? `${escrowRemaining} XLM` : "—"}</p></div>
+   136→              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Escrow</span><p className="mono text-[10.5px] text-[#82AEDC]">{a.escrow ? `${a.escrow.address.slice(0, 10)}…` : "not provisioned"}</p></div>
+   137→            </div>
+   138→          </Panel>
+   139→
+   140→          {/* Selected obligation inspector */}
+   141→          {selected && (
+   142→            <Rise>
+   143→              <Panel title={`${selected.key} — ${selected.title}`} glyph="obligation" subtitle={`${formatMinor(selected.allocationMinor, "XLM")} XLM allocation · ${selected.status}`}>
+   144→                <div className="grid lg:grid-cols-2 gap-4">
+   145→                  <div className="flex flex-col gap-3">
+   146→                    <p className="text-[12.5px] text-[#C8CCBB]">{selected.description || "No acceptance conditions recorded."}</p>
+   147→                    {selected.statusReason && <p className="text-[11.5px] text-[#97A18B]">{selected.statusReason}</p>}
+   148→                    <EvidenceReqs reqs={JSON.parse(selected.evidenceReq || "[]")} bundles={selectedBundles} onOpenSubmit={() => setEvidenceFor(selected.id)} />
+   149→                    <ObligationActions
+   150→                      selected={selected}
+   151→                      bundles={selectedBundles}
+   152→                      eligibility={eligibility.data}
+   153→                      onAct={(path, body) => act.mutate({ path, body })}
+   154→                      busy={act.isPending}
+   155→                    />
+   156→                  </div>
+   157→                  <div>
+   158→                    <p className="field-label">Proof constellation</p>
+   159→                    <ProofConstellation
+   160→                      items={(selectedBundles.flatMap((b) => b.evidences) ?? []).map((e) => ({
+   161→                        id: e.id, kind: e.kind, title: e.title, status: e.status, contentHash: e.contentHash, issuerOrgId: e.issuerOrgId, requirementKey: e.requirementKey,
+   162→                      }))}
+   163→                    />
+   164→                  </div>
+   165→                </div>
+   166→              </Panel>
+   167→            </Rise>
+   168→          )}
+   169→
+   170→          {/* Instructions with settlement pulse */}
+   171→          <Panel title="Settlement instructions" glyph="settlement" subtitle="Every financial instruction with its explicit state machine — submission never marks money as moved">
+   172→            {a.instructions.length === 0 && <EmptyState glyph="settlement" title="No financial instructions yet" detail="Funding and release instructions appear here with their on-chain confirmation." />}
+   173→            <div className="flex flex-col gap-3">
+   174→              {a.instructions.map((ins) => (
+   175→                <div key={ins.id} className="rounded-[12px] border border-[rgba(151,161,139,0.14)] bg-[rgba(11,14,9,0.5)] p-4">
+   176→                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+   177→                    <div className="flex items-center gap-2.5">
+   178→                      <span className={`chip ${ins.direction === "FUND" ? "chip-ready" : ins.direction === "REFUND" ? "chip-hold" : "chip-verified"}`}>
+   179→                        <Glyph name={ins.direction === "FUND" ? "escrow" : ins.direction === "REFUND" ? "liquidity" : "settlement"} size={12} />
+   180→                        {ins.direction}{ins.obligation ? ` · ${ins.obligation.key}` : ""}
+   181→                      </span>
+   182→                      <span className="tabular text-[14px] text-[#F5F2E8]">{formatMinor(ins.amountMinor, "XLM")} XLM</span>
+   183→                    </div>
+   184→                    <StateChip state={ins.status} pulse={["SUBMITTED", "PENDING", "AUTHORIZED"].includes(ins.status)} />
+   185→                  </div>
+   186→                  <SettlementPulse status={ins.status} txHash={ins.txHash || undefined} executor={executorLabel(a.executor)} />
+   187→                  {ins.statusReason && ins.status === "FAILED" && <p className="mt-2 text-[11.5px] text-[#E4656F]">{ins.statusReason}</p>}
+   188→                  {ins.receipt && (
+   189→                    <div className="mt-3">
+   190→                      <TransactionInspector
+   191→                        txHash={ins.receipt.txHash}
+   192→                        ledger={ins.receipt.ledger}
+   193→                        amountMinor={ins.amountMinor}
+   194→                        assetCode="XLM"
+   195→                        from={ins.receipt.fromAddress}
+   196→                        to={ins.receipt.toAddress}
+   197→                        memo={ins.receipt.memo}
+   198→                        issuedAt={ins.receipt.issuedAt}
+   199→                        executor={executorLabel(a.executor)}
+   200→                      />
+   201→                    </div>
+   202→                  )}
+   203→                  {ins.status === "AUTHORIZED" && ins.direction !== "FUND" && (
+   204→                    <div className="mt-3 flex justify-end">
+   205→                      <Button size="sm" glyph="settlement" loading={act.isPending} onClick={() => act.mutate({ path: "/api/v1/settlement/execute-release", body: { instructionId: ins.id } })}>
+   206→                        Execute release on Stellar
+   207→                      </Button>
+   208→                    </div>
+   209→                  )}
+   210→                  {ins.status === "FAILED" && (
+   211→                    <div className="mt-3 flex justify-end">
+   212→                      <Button size="sm" variant="ghost" glyph="orbit" loading={act.isPending} onClick={() => ins.direction === "FUND"
+   213→                        ? act.mutate({ path: "/api/v1/settlement/execute-fund", body: { agreementId: a.id } })
+   214→                        : act.mutate({ path: "/api/v1/settlement/execute-release", body: { instructionId: ins.id } })}>
+   215→                        Retry submission (idempotent)
+   216→                      </Button>
+   217→                    </div>
+   218→                  )}
+   219→                </div>
+   220→              ))}
+   221→            </div>
+   222→          </Panel>
+   223→        </div>
+   224→
+   225→        {/* Right column */}
+   226→        <div className="flex flex-col gap-4">
+   227→          {selected && eligibility.data && <VerificationScorecard checks={eligibility.data.checks} title={`Release eligibility — ${selected.key}`} />}
+   228→          <Panel title="Financial activity" glyph="pulse">
+   229→            <ActivityTimeline events={data.activity.events} max={10} />
+   230→          </Panel>
+   231→          <Panel title="Participants" glyph="counterparty">
+   232→            <div className="flex flex-col gap-2.5 text-[12.5px]">
+   233→              <Row label="Buyer" value={a.buyerOrg.name} glyph="organization" color="#E88A5C" />
+   234→              <Row label="Supplier" value={a.supplierOrg.name} glyph="organization" color="#58D9A0" />
+   235→              {a.verifierOrg && <Row label="Verifier" value={a.verifierOrg.name} glyph="verification" color="#B49BD9" />}
+   236→              {a.escrow && <Row label="Escrow (Stellar)" value={`${a.escrow.address.slice(0, 14)}…`} glyph="escrow" color="#DCB264" />}
+   237→            </div>
+   238→          </Panel>
+   239→        </div>
+   240→      </div>
+   241→
+   242→      <SubmitEvidenceDialog obligationId={evidenceFor} requirements={selected?.evidenceReq ?? "[]"} onClose={() => setEvidenceFor(null)} />
+   243→      <DisputeDialog obligationId={selected?.id} onClose={() => setDisputeOpen(false)} open={disputeOpen} obligations={a.obligations} />
+   244→    </div>
+   245→  );
+   246→}
+   247→
+   248→function Row({ label, value, glyph, color }: { label: string; value: string; glyph: Parameters<typeof Glyph>[0]["name"]; color: string }) {
+   249→  return (
+   250→    <div className="flex items-center gap-2.5">
+   251→      <Glyph name={glyph} size={15} className="shrink-0" />
+   252→      <span className="text-[#97A18B] w-28">{label}</span>
+   253→      <span className="text-[#F5F2E8] truncate">{value}</span>
+   254→    </div>
+   255→  );
+   256→}
+   257→
+   258→function LifecycleActions({ a, onAct, busy }: { a: AgreementDetail["agreement"]; onAct: (path: string, body?: unknown) => void; busy: boolean }) {
+   259→  const steps: { label: string; path: string; body?: unknown; show: boolean; glyph: Parameters<typeof Glyph>[0]["name"] }[] = [
+   260→    { label: "Submit for acceptance", path: `/api/v1/agreements/${a.id}/submit`, show: a.status === "DRAFT", glyph: "authorization" },
+   261→    { label: "Accept as buyer", path: `/api/v1/agreements/${a.id}/accept`, show: a.status === "PENDING_ACCEPTANCE" || (a.status === "ACTIVE" && !a.obligations.length), glyph: "check" },
+   262→    { label: "Provision escrow", path: `/api/v1/settlement/escrow`, body: { agreementId: a.id }, show: a.status === "ACTIVE" && !a.escrow, glyph: "escrow" },
+   263→    { label: "Prepare funding", path: "/api/v1/settlement/fund", body: { agreementId: a.id }, show: a.status === "ACTIVE" && !!a.escrow, glyph: "liquidity" },
+   264→  ];
+   265→  return (
+   266→    <>
+   267→      {steps.filter((s) => s.show).map((s) => (
+   268→        <Button key={s.path} size="sm" glyph={s.glyph} loading={busy} onClick={() => onAct(s.path, s.body)}>{s.label}</Button>
+   269→      ))}
+   270→      {a.status === "ACTIVE" && a.escrow && (
+   271→        <ExecuteFundButton agreementId={a.id} onAct={onAct} busy={busy} />
+   272→      )}
+   273→      {(a.status === "FUNDED" || a.status === "SETTLING") && (
+   274→        <span className="text-[11.5px] text-[#97A18B]">Escrow funded — satisfy milestone evidence, verify, then authorize release.</span>
+   275→      )}
+   276→      {["COMPLETED", "CANCELLED", "EXPIRED"].includes(a.status) && (
+   277→        <span className="text-[11.5px] text-[#97A18B]">This agreement is closed. History remains inspectable above.</span>
+   278→      )}
+   279→    </>
+   280→  );
+   281→}
+   282→
+   283→function ExecuteFundButton({ agreementId, onAct, busy }: { agreementId: string; onAct: (path: string, body?: unknown) => void; busy: boolean }) {
+   284→  const { data: instructions } = useQuery<{ instructions: { id: string; direction: string; status: string }[] }>({
+   285→    queryKey: ["instructions"],
+   286→    queryFn: () => api.get("/api/v1/instructions"),
+   287→    refetchInterval: 20000,
+   288→  });
+   289→  const pending = instructions?.instructions.find((i) => i.direction === "FUND" && ["CREATED", "FAILED"].includes(i.status));
+   290→  if (!pending) return null;
+   291→  return (
+   292→    <Button size="sm" variant="gold" glyph="escrow" loading={busy} onClick={() => onAct("/api/v1/settlement/execute-fund", { agreementId })}>
+   293→      Fund escrow on Stellar testnet
+   294→    </Button>
+   295→  );
+   296→}
+   297→
+   298→function ObligationActions({
+   299→  selected, bundles, eligibility, onAct, busy,
+   300→}: {
+   301→  selected: AgreementDetail["agreement"]["obligations"][number];
+   302→  bundles: AgreementDetail["bundles"];
+   303→  eligibility?: { eligible: boolean; checks: { name: string; passed: boolean; detail: string }[] };
+   304→  onAct: (path: string, body?: unknown) => void;
+   305→  busy: boolean;
+   306→}) {
+   307→  const state = selected.status;
+   308→  const reviewable = bundles.filter((b) => ["SUBMITTED", "INCOMPLETE"].includes(b.status));
+   309→  return (
+   310→    <div className="flex flex-wrap gap-2">
+   311→      {["EVIDENCE_SUBMITTED", "IN_REVIEW"].includes(state) && reviewable.map((b) => (
+   312→        <React.Fragment key={b.id}>
+   313→          <Button size="sm" glyph="verification" loading={busy} onClick={() => onAct("/api/v1/evidence", { action: "review", bundleId: b.id, approve: true, reason: "Evidence complete and consistent — approved" })}>
+   314→            Verify bundle ({b.completeness}%)
+   315→          </Button>
+   316→          <Button size="sm" variant="danger" glyph="close" loading={busy} onClick={() => onAct("/api/v1/evidence", { action: "review", bundleId: b.id, approve: false, reason: "Evidence rejected by reviewer" })}>
+   317→            Reject
+   318→          </Button>
+   319→        </React.Fragment>
+   320→      ))}
+   321→      {state === "VERIFIED" && (
+   322→        <Button size="sm" variant="gold" glyph="authorization" loading={busy} onClick={() => onAct("/api/v1/settlement/authorize-release", { obligationId: selected.id })}>
+   323→          Authorize release
+   324→        </Button>
+   325→      )}
+   326→      {state === "AUTHORIZED" && (
+   327→        <span className="text-[11.5px] text-[#B49BD9] flex items-center gap-1.5"><Glyph name="authorization" size={13} /> Authorized — execute from the instruction below</span>
+   328→      )}
+   329→      {["DISPUTED", "ON_HOLD"].includes(state) && (
+   330→        <span className="text-[11.5px] text-[#DFA84E] flex items-center gap-1.5"><Glyph name="dispute" size={13} /> Dispute workflow in progress — funds held for this milestone only</span>
+   331→      )}
+   332→    </div>
+   333→  );
+   334→}
+   335→
+   336→function EvidenceReqs({ reqs, bundles, onOpenSubmit }: { reqs: { key: string; kind: string; title: string; required: boolean }[]; bundles: AgreementDetail["bundles"]; onOpenSubmit: () => void }) {
+   337→  const provided = new Set(bundles.flatMap((b) => b.evidences.map((e) => e.requirementKey)));
+   338→  return (
+   339→    <div>
+   340→      <p className="field-label">Evidence requirements</p>
+   341→      <div className="flex flex-col gap-1.5">
+   342→        {reqs.map((r) => {
+   343→          const ok = provided.has(r.key);
+   344→          return (
+   345→            <div key={r.key} className="flex items-center gap-2 text-[12px]">
+   346→              <span className={ok ? "text-[#62C795]" : "text-[#DFA84E]"}><Glyph name={ok ? "check" : "evidence"} size={13} /></span>
+   347→              <span className="mono text-[10px] text-[#6E7A62]">{r.kind}</span>
+   348→              <span className="text-[#C8CCBB]">{r.title}</span>
+   349→              <span className="ml-auto text-[10.5px] text-[#6E7A62]">{ok ? "provided" : r.required ? "required" : "optional"}</span>
+   350→            </div>
+   351→          );
+   352→        })}
+   353→        {reqs.length === 0 && <p className="text-[11.5px] text-[#6E7A62]">No structured requirements — free-form evidence accepted.</p>}
+   354→        <Button size="sm" variant="ghost" glyph="evidence" className="mt-1 w-fit" onClick={onOpenSubmit}>Submit proof bundle</Button>
+   355→      </div>
+   356→    </div>
+   357→  );
+   358→}
+   359→
+   360→function SubmitEvidenceDialog({ obligationId, requirements, onClose }: { obligationId: string | null; requirements: string; onClose: () => void }) {
+   361→  const qc = useQueryClient();
+   362→  const params = useParams<{ id: string }>();
+   363→  const reqs = JSON.parse(requirements || "[]") as { key: string; kind: string; title: string }[];
+   364→  const [items, setItems] = useState<Record<string, string>>({});
+   365→  const submit = useMutation({
+   366→    mutationFn: () =>
+   367→      api.post("/api/v1/evidence", {
+   368→        action: "submit_bundle",
+   369→        obligationId,
+   370→        bundleName: `Bundle ${new Date().toISOString().slice(0, 10)}`,
+   371→        items: reqs.map((r) => ({
+   372→          kind: r.kind,
+   373→          title: r.title,
+   374→          content: items[r.key] || `${r.title} — content recorded ${new Date().toISOString()}`,
+   375→          requirementKey: r.key,
+   376→        })),
+   377→      }),
+   378→    onSuccess: (r) => {
+   379→      feedbackTone("verify");
+   380→      const res = r as { completeness: number; missingRequirements: string[] };
+   381→      toast("ok", `Proof bundle submitted (${res.completeness}% complete)`, res.missingRequirements.length ? `Still missing: ${res.missingRequirements.join(", ")}` : "Ready for authorized review.");
+   382→      qc.invalidateQueries({ queryKey: ["agreement", params.id] });
+   383→      onClose();
+   384→    },
+   385→    onError: (e) => toast("err", "Submission failed", (e as ApiError).message),
+   386→  });
+   387→  return (
+   388→    <Dialog open={!!obligationId} onOpenChange={onClose} title="Submit proof bundle" description="Each item is hashed (SHA-256) and signed with the issuer's Stellar key when available. Integrity ≠ truth: attestations carry accountability." wide>
+   389→      <div className="flex flex-col gap-3.5">
+   390→        {reqs.map((r) => (
+   391→          <Field key={r.key} label={`${r.kind} — ${r.title}`}>
+   392→            <Textarea rows={2} value={items[r.key] ?? ""} onChange={(e) => setItems((s) => ({ ...s, [r.key]: e.target.value }))} placeholder="Describe the fulfilment fact, serial numbers, inspection results…" />
+   393→          </Field>
+   394→        ))}
+   395→        <div className="flex justify-end gap-2">
+   396→          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+   397→          <Button glyph="evidence" loading={submit.isPending} onClick={() => submit.mutate()}>Hash, sign and submit</Button>
+   398→        </div>
+   399→      </div>
+   400→    </Dialog>
+   401→  );
+   402→}
+   403→
+   404→function DisputeDialog({ open, onClose, obligations, obligationId }: { open: boolean; onClose: () => void; obligations: AgreementDetail["agreement"]["obligations"]; obligationId?: string }) {
+   405→  const qc = useQueryClient();
+   406→  const params = useParams<{ id: string }>();
+   407→  const [form, setForm] = useState({ obligationId: obligationId ?? "", reason: "QUALITY_DISCREPANCY", detail: "" });
+   408→  const submit = useMutation({
+   409→    mutationFn: () =>
+   410→      api.post(`/api/v1/agreements/${params.id}/dispute`, {
+   411→        obligationId: form.obligationId,
+   412→        reason: form.reason,
+   413→        detail: form.detail,
+   414→      }),
+   415→    onSuccess: () => {
+   416→      toast("ok", "Dispute opened", "Only this milestone's funds are held. Other obligations continue unaffected.");
+   417→      qc.invalidateQueries({ queryKey: ["agreement", params.id] });
+   418→      onClose();
+   419→    },
+   420→    onError: (e) => toast("err", "Could not open dispute", (e as ApiError).message),
+   421→  });
+   422→  return (
+   423→    <Dialog open={open} onOpenChange={onClose} title="Open dispute" description="Disputed milestone funds are held per the agreement's recovery policy. Unrelated milestones are never frozen.">
+   424→      <div className="flex flex-col gap-3.5">
+   425→        <Field label="Obligation">
+   426→          <Select value={form.obligationId} onChange={(e) => setForm({ ...form, obligationId: e.target.value })} options={[
+   427→            { value: "", label: "Select obligation…" },
+   428→            ...obligations.filter((o) => !["RELEASED", "CANCELLED"].includes(o.status)).map((o) => ({ value: o.id, label: `${o.key} — ${o.title}` })),
+   429→          ]} />
+   430→        </Field>
+   431→        <Field label="Reason">
+   432→          <Select value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} options={[
+   433→            { value: "NON_DELIVERY", label: "Non-delivery" }, { value: "QUALITY_DISCREPANCY", label: "Quality discrepancy" },
+   434→            { value: "EVIDENCE_CONFLICT", label: "Conflicting evidence" }, { value: "SPECIFICATION_MISMATCH", label: "Specification mismatch" },
+   435→            { value: "OTHER", label: "Other" },
+   436→          ]} />
+   437→        </Field>
+   438→        <Field label="Detail" hint="What discrepancy was observed? Reference the evidence.">
+   439→          <Textarea rows={3} value={form.detail} onChange={(e) => setForm({ ...form, detail: e.target.value })} />
+   440→        </Field>
+   441→        <div className="flex justify-end gap-2">
+   442→          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+   443→          <Button variant="danger" glyph="dispute" loading={submit.isPending} disabled={!form.obligationId || form.detail.length < 10} onClick={() => submit.mutate()}>Open dispute</Button>
+   444→        </div>
+   445→      </div>
+   446→    </Dialog>
+   447→  );
+   448→}
+   449→
+   450→function actionLabel(pathOrMessage: string): string {
+   451→  if (pathOrMessage.includes("submit")) return "Agreement submitted for acceptance";
+   452→  if (pathOrMessage.includes("accept")) return "Agreement accepted";
+   453→  if (pathOrMessage.includes("/escrow")) return "Escrow account provisioned";
+   454→  if (pathOrMessage.includes("/fund")) return "Funding instruction prepared";
+   455→  if (pathOrMessage.includes("execute-fund")) return "Escrow funded on Stellar testnet";
+   456→  if (pathOrMessage.includes("authorize-release")) return "Release authorized";
+   457→  if (pathOrMessage.includes("execute-release")) return "Milestone released on Stellar testnet";
+   458→  if (pathOrMessage.includes("review")) return "Evidence reviewed";
+   459→  if (pathOrMessage.includes("settlement.ineligible")) return "Milestone not eligible";
+   460→  return "Action completed";
+   461→}
+   462→

@@ -9,6 +9,7 @@ import { api, ApiError } from "@/lib/api-client";
 import { PageHeader, Panel, Button, Field, Input, Select, StateChip, Skeleton, Dialog, Rise, OkNote, ErrorNote, MonoId } from "@/components/ui";
 import { Glyph } from "@/components/glyphs";
 import { toast } from "@/components/shell";
+import { timeAgo } from "@/components/bits";
 import { feedbackTone } from "@/lib/stores";
 
 interface OrgData {
@@ -22,8 +23,35 @@ interface AuditRow { seq: number; actorType: string; action: string; resourceTyp
 export default function OrganizationPage() {
   const qc = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [auditFilter, setAuditFilter] = useState("");
   const org = useQuery<OrgData>({ queryKey: ["org"], queryFn: () => api.get("/api/v1/organization") });
-  const audit = useQuery<{ audit: AuditRow[] }>({ queryKey: ["audit"], queryFn: () => api.get("/api/v1/organization?view=audit") });
+  const audit = useQuery<{ audit: AuditRow[] }>({
+    queryKey: ["audit", auditFilter],
+    queryFn: () => api.get(`/api/v1/organization?view=audit${auditFilter ? `&action=${encodeURIComponent(auditFilter)}` : ""}`),
+  });
+  const sessions = useQuery<{ sessions: { id: string; createdAt: string; expiresAt: string; activeOrgId: string }[]; currentSessionId: string | null }>({
+    queryKey: ["sessions"], queryFn: () => api.get("/api/v1/organization?view=sessions"),
+  });
+
+  const revokeSessions = useMutation({
+    mutationFn: () => api.post("/api/v1/organization", { action: "revoke_sessions", keepCurrent: true }),
+    onSuccess: (r) => {
+      toast("ok", `${(r as { revoked: number }).revoked} session(s) revoked`, "Other devices were signed out. This device stays signed in.");
+      qc.invalidateQueries({ queryKey: ["sessions"] });
+    },
+    onError: (e) => toast("err", "Revocation failed", (e as ApiError).message),
+  });
+
+  const verifyChain = useMutation({
+    mutationFn: () => api.post("/api/v1/organization", { action: "verify_audit_chain" }),
+    onSuccess: (r) => {
+      const res = r as { intact: boolean; checked: number };
+      toast(res.intact ? "ok" : "err", res.intact ? "Chain verified intact" : "CHAIN BROKEN", `${res.checked} hash-chained records checked.`);
+      qc.invalidateQueries({ queryKey: ["org"] });
+    },
+    onError: (e) => toast("err", "Verification failed", (e as ApiError).message),
+  });
 
   const decide = useMutation({
     mutationFn: (v: { approvalId: string; decision: "APPROVED" | "REJECTED" }) => api.post("/api/v1/approvals", { ...v, note: "" }),
@@ -45,6 +73,14 @@ export default function OrganizationPage() {
         breadcrumb="Extend"
         title="Organization & Governance"
         subtitle="Members, roles, approval workflows and the tamper-evident audit chain"
+        actions={
+          <>
+            <a href="/api/v1/export/audit" download className="inline-flex">
+              <Button variant="ghost" size="sm" glyph="evidence">Export audit</Button>
+            </a>
+            <Button variant="ghost" size="sm" glyph="organization" onClick={() => setSettingsOpen(true)}>Settings</Button>
+          </>
+        }
       />
 
       <div className="grid xl:grid-cols-3 gap-4">
@@ -54,15 +90,15 @@ export default function OrganizationPage() {
             glyph="authorization"
             subtitle="Financial consequential actions require explicit human authorization here"
           >
-            {pending.length === 0 && <p className="text-[12.5px] text-[#55648A]">No pending approvals.</p>}
+            {pending.length === 0 && <p className="text-[12.5px] text-[#6E7A62]">No pending approvals.</p>}
             <div className="flex flex-col gap-2">
               {pending.map((ap) => (
-                <div key={ap.id} className="rounded-[10px] border border-[rgba(242,188,104,0.3)] bg-[rgba(242,188,104,0.05)] px-4 py-3">
+                <div key={ap.id} className="rounded-[10px] border border-[rgba(220,178,100,0.3)] bg-[rgba(220,178,100,0.05)] px-4 py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                       <span className="chip chip-progress">{ap.kind}</span>
-                      <p className="text-[12.5px] text-[#F2F6FF] mt-1.5">{ap.summary}</p>
-                      <p className="text-[10.5px] text-[#55648A] mt-0.5">{ap.createdAt.slice(0, 16).replace("T", " ")} · requires {ap.requiredRole}</p>
+                      <p className="text-[12.5px] text-[#F5F2E8] mt-1.5">{ap.summary}</p>
+                      <p className="text-[10.5px] text-[#6E7A62] mt-0.5">{ap.createdAt.slice(0, 16).replace("T", " ")} · requires {ap.requiredRole}</p>
                     </div>
                     <div className="flex gap-2">
                       <Button size="sm" variant="ghost" glyph="close" loading={decide.isPending} onClick={() => decide.mutate({ approvalId: ap.id, decision: "REJECTED" })}>Reject</Button>
@@ -74,18 +110,33 @@ export default function OrganizationPage() {
             </div>
           </Panel>
 
-          <Panel title="Audit trail" glyph="audit" subtitle="Hash-chained records: each entry commits to the previous — tampering is detectable">
-            <div className={`rounded-[10px] border px-4 py-2.5 mb-3 flex items-center gap-2 text-[12.5px] ${org.data?.auditChain.intact ? "border-[rgba(53,201,149,0.3)] text-[#35C995]" : "border-[rgba(255,100,124,0.4)] text-[#FF647C]"}`}>
+          <Panel
+            title="Audit trail"
+            glyph="audit"
+            subtitle="Hash-chained records: each entry commits to the previous — tampering is detectable"
+            actions={
+              <>
+                <Input
+                  value={auditFilter}
+                  onChange={(e) => setAuditFilter(e.target.value)}
+                  placeholder="filter by action…"
+                  className="!py-1.5 !text-[12px] w-44"
+                />
+                <Button size="sm" variant="ghost" glyph="verification" loading={verifyChain.isPending} onClick={() => verifyChain.mutate()}>Verify chain</Button>
+              </>
+            }
+          >
+            <div className={`rounded-[10px] border px-4 py-2.5 mb-3 flex items-center gap-2 text-[12.5px] ${org.data?.auditChain.intact ? "border-[rgba(98,199,149,0.3)] text-[#62C795]" : "border-[rgba(228,101,111,0.4)] text-[#E4656F]"}`}>
               <Glyph name={org.data?.auditChain.intact ? "check" : "warning"} size={14} />
               Chain {org.data?.auditChain.intact ? "verified intact" : `BROKEN at seq ${org.data?.auditChain.brokenAtSeq}`} · {org.data?.auditChain.checked ?? 0} entries
             </div>
             <div className="max-h-[380px] overflow-y-auto flex flex-col gap-1.5">
               {audit.data?.audit.map((r) => (
-                <div key={r.seq} className="flex items-start gap-3 text-[11.5px] px-3 py-2 rounded-[8px] hover:bg-[rgba(23,35,59,0.5)]">
-                  <span className="mono text-[#55648A] w-8 shrink-0">#{r.seq}</span>
+                <div key={r.seq} className="flex items-start gap-3 text-[11.5px] px-3 py-2 rounded-[8px] hover:bg-[rgba(26,34,20,0.5)]">
+                  <span className="mono text-[#6E7A62] w-8 shrink-0">#{r.seq}</span>
                   <div className="min-w-0 flex-1">
-                    <p className="mono text-[#B8C4DE] truncate">{r.action} <span className="text-[#55648A]">· {r.resourceType}</span></p>
-                    <p className="text-[#55648A]">{r.createdAt.slice(0, 19).replace("T", " ")} · {r.actorType}</p>
+                    <p className="mono text-[#C8CCBB] truncate">{r.action} <span className="text-[#6E7A62]">· {r.resourceType}</span></p>
+                    <p className="text-[#6E7A62]">{timeAgo(r.createdAt)} · {r.actorType}</p>
                   </div>
                   <MonoId value={r.hash} display={6} />
                 </div>
@@ -97,10 +148,10 @@ export default function OrganizationPage() {
         <div className="flex flex-col gap-4">
           <Panel title="Workspace" glyph="organization" subtitle={org.data?.org.slug}>
             <div className="flex flex-col gap-2 text-[12.5px]">
-              <div className="flex justify-between"><span className="text-[#7C8DB0]">Name</span><span className="text-[#F2F6FF]">{org.data?.org.name}</span></div>
-              <div className="flex justify-between"><span className="text-[#7C8DB0]">Kind</span><span className="chip chip-neutral">{org.data?.org.kind}</span></div>
-              <div className="flex justify-between"><span className="text-[#7C8DB0]">Country</span><span className="text-[#F2F6FF]">{org.data?.org.country || "—"}</span></div>
-              <div className="flex justify-between items-center"><span className="text-[#7C8DB0]">Treasury</span><MonoId value={org.data?.org.publicKey ?? ""} display={8} /></div>
+              <div className="flex justify-between"><span className="text-[#97A18B]">Name</span><span className="text-[#F5F2E8]">{org.data?.org.name}</span></div>
+              <div className="flex justify-between"><span className="text-[#97A18B]">Kind</span><span className="chip chip-neutral">{org.data?.org.kind}</span></div>
+              <div className="flex justify-between"><span className="text-[#97A18B]">Country</span><span className="text-[#F5F2E8]">{org.data?.org.country || "—"}</span></div>
+              <div className="flex justify-between items-center"><span className="text-[#97A18B]">Treasury</span><MonoId value={org.data?.org.publicKey ?? ""} display={8} /></div>
             </div>
           </Panel>
           <Panel title="Members" glyph="organization" actions={<Button size="sm" variant="ghost" glyph="plus" onClick={() => setInviteOpen(true)}>Invite</Button>}>
@@ -108,36 +159,86 @@ export default function OrganizationPage() {
               {org.data?.org.members.map((m) => (
                 <div key={m.id} className="flex items-center gap-3">
                   <span
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-bold text-[#08131C]"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-bold text-[#141007]"
                     style={{ background: `hsl(${m.user.avatarHue} 70% 60%)` }}
                   >
                     {m.user.name.slice(0, 1).toUpperCase()}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="text-[12.5px] text-[#F2F6FF] truncate">{m.user.name}</p>
-                    <p className="text-[10.5px] text-[#55648A] truncate">{m.user.email}</p>
+                    <p className="text-[12.5px] text-[#F5F2E8] truncate">{m.user.name}</p>
+                    <p className="text-[10.5px] text-[#6E7A62] truncate">{m.user.email}</p>
                   </div>
                   <span className="chip chip-neutral">{m.role}</span>
                 </div>
               ))}
             </div>
           </Panel>
-          <Panel title="Policies" glyph="shield">
+          <Panel
+            title="Policies"
+            glyph="shield"
+            actions={<Button size="sm" variant="ghost" glyph="lock" onClick={() => revokeSessions.mutate()}>Sign out other devices</Button>}
+          >
             <div className="flex flex-col gap-2 text-[12px]">
               {org.data?.policies.map((p) => (
-                <div key={p.id} className="px-3 py-2 rounded-[10px] border border-[rgba(124,141,176,0.12)]">
-                  <p className="text-[#F2F6FF]">{p.name}</p>
-                  <p className="mono text-[10.5px] text-[#55648A]">{p.kind}</p>
+                <div key={p.id} className="px-3 py-2 rounded-[10px] border border-[rgba(151,161,139,0.12)]">
+                  <p className="text-[#F5F2E8]">{p.name}</p>
+                  <p className="mono text-[10.5px] text-[#6E7A62]">{p.kind}</p>
                 </div>
               ))}
-              {org.data?.policies.length === 0 && <p className="text-[#55648A]">No explicit policies configured — platform defaults apply.</p>}
+              {org.data?.policies.length === 0 && <p className="text-[#6E7A62]">No explicit policies configured — platform defaults apply.</p>}
+            </div>
+          </Panel>
+          <Panel title="Active sessions" glyph="lock" subtitle="Your signed-in devices">
+            <div className="flex flex-col gap-2 text-[12px]">
+              {sessions.data?.sessions.map((s) => (
+                <div key={s.id} className="flex items-center justify-between rounded-[10px] border border-[rgba(151,161,139,0.12)] px-3 py-2">
+                  <div>
+                    <p className="text-[#C8CCBB]">{s.id === sessions.data?.currentSessionId ? "This device" : "Other session"}</p>
+                    <p className="text-[10.5px] text-[#6E7A62]">started {timeAgo(s.createdAt)} · expires {s.expiresAt.slice(0, 10)}</p>
+                  </div>
+                  <span className={`chip ${s.id === sessions.data?.currentSessionId ? "chip-ready" : "chip-muted"}`}>active</span>
+                </div>
+              ))}
+              {sessions.data?.sessions.length === 0 && <p className="text-[#6E7A62]">No active sessions.</p>}
             </div>
           </Panel>
         </div>
       </div>
 
       <InviteDialog open={inviteOpen} onClose={() => setInviteOpen(false)} />
+      <OrgSettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} org={org.data?.org} />
     </div>
+  );
+}
+
+// ── Organization settings — audited name/country changes ───────────────────
+function OrgSettingsDialog({ open, onClose, org }: { open: boolean; onClose: () => void; org?: OrgData["org"] }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState<{ name: string; country: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const value = form ?? { name: org?.name ?? "", country: org?.country ?? "" };
+  const save = useMutation({
+    mutationFn: () => api.post("/api/v1/organization", { action: "update_org", name: value.name, country: value.country }),
+    onSuccess: () => {
+      toast("ok", "Organization updated", "The change is committed to the audit chain with before/after values.");
+      qc.invalidateQueries({ queryKey: ["org"] });
+      qc.invalidateQueries({ queryKey: ["me"] });
+      onClose();
+    },
+    onError: (e) => setError((e as ApiError).message),
+  });
+  return (
+    <Dialog open={open} onOpenChange={onClose} title="Organization settings" description="Changes are audited with full before/after records.">
+      <div className="flex flex-col gap-3.5">
+        <Field label="Organization name"><Input value={value.name} onChange={(e) => setForm({ ...value, name: e.target.value })} /></Field>
+        <Field label="Country"><Input value={value.country} onChange={(e) => setForm({ ...value, country: e.target.value })} placeholder="Kenya" /></Field>
+        {error && <ErrorNote message="Update failed" detail={error} />}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button glyph="check" loading={save.isPending} disabled={!value.name || value.name.length < 2} onClick={() => save.mutate()}>Save changes</Button>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 

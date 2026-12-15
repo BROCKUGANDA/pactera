@@ -307,15 +307,15 @@ export function PacterraMark({ size = 28, className }: { size?: number; classNam
     <svg width={size} height={size} viewBox="0 0 32 32" fill="none" className={className} aria-label="PACTERRA mark">
       <defs>
         <linearGradient id="pt-mark-ion" x1="4" y1="28" x2="28" y2="4">
-          <stop offset="0%" stopColor="#45E4FF" />
-          <stop offset="100%" stopColor="#27D7B0" />
+          <stop offset="0%" stopColor="#E88A5C" />
+          <stop offset="100%" stopColor="#58D9A0" />
         </linearGradient>
       </defs>
       <ellipse cx="16" cy="16" rx="13" ry="6.5" transform="rotate(-22 16 16)" stroke="url(#pt-mark-ion)" strokeWidth="1.6" />
-      <circle cx="16" cy="16" r="4.2" stroke="#F2F6FF" strokeWidth="1.6" />
+      <circle cx="16" cy="16" r="4.2" stroke="#F5F2E8" strokeWidth="1.6" />
       <circle cx="16" cy="16" r="1.6" fill="url(#pt-mark-ion)" />
-      <circle cx="26.5" cy="10.5" r="2" stroke="#9B83FF" strokeWidth="1.4" />
-      <circle cx="5.5" cy="21.5" r="2" stroke="#F2BC68" strokeWidth="1.4" />
+      <circle cx="26.5" cy="10.5" r="2" stroke="#B49BD9" strokeWidth="1.4" />
+      <circle cx="5.5" cy="21.5" r="2" stroke="#DCB264" strokeWidth="1.4" />
     </svg>
   );
 }

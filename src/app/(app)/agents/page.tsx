@@ -5,13 +5,14 @@
 // Agents never hold financial authority: consequential actions require the
 // human approval gate regardless of what an agent requests.
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import { PageHeader, Panel, Button, Field, Input, Select, StateChip, Skeleton, EmptyState, Dialog, Rise, MonoId, ErrorNote } from "@/components/ui";
 import { AgentPermissionMatrix } from "@/components/widgets2";
 import { Glyph } from "@/components/glyphs";
 import { toast } from "@/components/shell";
+import { MeterBar } from "@/components/bits";
 import { toMinor, formatMinor } from "@/lib/money";
 
 interface Policy {
@@ -23,6 +24,7 @@ interface Agent {
   id: string; name: string; kind: string; status: string; publicKey: string; note: string;
   policy?: Policy; createdAt: string;
   executions: { id: string; tool: string; status: string; policyDecision: string; createdAt: string }[];
+  spend?: { id: string; periodKind: string; periodKey: string; spentMinor: string; txCount: number }[];
 }
 interface Execution {
   id: string; tool: string; status: string; input: string; output: string; policyDecision: string; createdAt: string;
@@ -48,9 +50,21 @@ export default function AgentsPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [simOpen, setSimOpen] = useState(false);
 
+  // ?new=1 deep-link from the command palette opens the register dialog
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("new") === "1") setRegisterOpen(true);
+  }, []);
+
   const agents = useQuery<{ agents: Agent[] }>({ queryKey: ["agents"], queryFn: () => api.get("/api/v1/agents") });
   const executions = useQuery<{ executions: Execution[] }>({ queryKey: ["agent-executions"], queryFn: () => api.get("/api/v1/agents?view=executions") });
+  const approvals = useQuery<{ approvals: { id: string; kind: string; objectRef: string; summary: string; requiredRole: string; status: string; createdAt: string; decidedBy?: { user?: { name: string } } }[] }>({
+    queryKey: ["approvals"], queryFn: () => api.get("/api/v1/approvals"), refetchInterval: 20000,
+  });
   const agent = agents.data?.agents.find((a) => a.id === selected);
+  const pendingApprovals = useMemo(
+    () => (approvals.data?.approvals ?? []).filter((ap) => ap.status === "PENDING"),
+    [approvals.data]
+  );
 
   const revoke = useMutation({
     mutationFn: (id: string) => api.del(`/api/v1/agents/${id}`),
@@ -59,6 +73,25 @@ export default function AgentsPage() {
       qc.invalidateQueries({ queryKey: ["agents"] });
     },
     onError: (e) => toast("err", "Revocation failed", (e as ApiError).message),
+  });
+
+  const toggleStatus = useMutation({
+    mutationFn: (v: { id: string; action: "suspend" | "resume" }) => api.put(`/api/v1/agents/${v.id}`, { action: v.action }),
+    onSuccess: (r) => {
+      toast("ok", `Agent ${(r as { status: string }).status.toLowerCase()}`, "The deterministic policy envelope still applies on every attempt.");
+      qc.invalidateQueries({ queryKey: ["agents"] });
+    },
+    onError: (e) => toast("err", "Status change failed", (e as ApiError).message),
+  });
+
+  const decide = useMutation({
+    mutationFn: (v: { approvalId: string; decision: "APPROVED" | "REJECTED" }) => api.post("/api/v1/approvals", v),
+    onSuccess: (r) => {
+      toast("ok", `Approval ${(r as { status: string }).status.toLowerCase()}`, "The gate is recorded — authorized instructions may proceed.");
+      qc.invalidateQueries({ queryKey: ["approvals"] });
+      qc.invalidateQueries({ queryKey: ["instructions"] });
+    },
+    onError: (e) => toast("err", "Decision failed", (e as ApiError).message),
   });
 
   return (
@@ -70,11 +103,37 @@ export default function AgentsPage() {
         subtitle="Policy-bound agents: decision-making is separated from financial authority — budgets, allowlists and approval thresholds are enforced deterministically"
         actions={
           <>
+            <a href="/api/v1/export/agents" download className="inline-flex">
+              <Button variant="ghost" size="sm" glyph="evidence">Export</Button>
+            </a>
             <Button variant="ghost" glyph="authorization" onClick={() => setSimOpen(true)}>Policy simulator</Button>
             <Button glyph="plus" onClick={() => setRegisterOpen(true)}>Register agent</Button>
           </>
         }
       />
+
+      {/* Approval inbox — the human gate for consequential agent actions */}
+      {pendingApprovals.length > 0 && (
+        <div className="panel panel-glow px-5 py-4 mb-5 border-l-2 !border-l-[#DCB264]">
+          <div className="flex items-center gap-2 mb-3">
+            <Glyph name="authorization" size={16} className="text-[#DCB264]" />
+            <p className="text-[13.5px] font-semibold text-[#F5F2E8]">Approval inbox — {pendingApprovals.length} waiting on a human decision</p>
+          </div>
+          <div className="flex flex-col gap-2">
+            {pendingApprovals.slice(0, 5).map((ap) => (
+              <div key={ap.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[10px] border border-[rgba(151,161,139,0.14)] px-3.5 py-2.5">
+                <span className="chip chip-hold">{ap.kind.replaceAll("_", " ").toLowerCase()}</span>
+                <span className="text-[12.5px] text-[#C8CCBB] min-w-0 flex-1 truncate">{ap.summary || ap.objectRef}</span>
+                <span className="text-[10.5px] text-[#6E7A62]">needs {ap.requiredRole}</span>
+                <div className="flex gap-1.5">
+                  <Button size="sm" glyph="check" loading={decide.isPending} onClick={() => decide.mutate({ approvalId: ap.id, decision: "APPROVED" })}>Approve</Button>
+                  <Button size="sm" variant="danger" glyph="close" loading={decide.isPending} onClick={() => decide.mutate({ approvalId: ap.id, decision: "REJECTED" })}>Reject</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {agents.isLoading && <Skeleton h={200} />}
       {agents.data?.agents.length === 0 && (
@@ -89,25 +148,35 @@ export default function AgentsPage() {
               <Rise key={ag.id} i={i}>
                 <button
                   onClick={() => setSelected(ag.id === selected ? null : ag.id)}
-                  className={`panel px-5 py-4 w-full text-left transition-colors ${selected === ag.id ? "border-[rgba(155,131,255,0.5)]" : ""}`}
+                  className={`panel px-5 py-4 w-full text-left transition-colors ${selected === ag.id ? "border-[rgba(180,155,217,0.5)]" : ""}`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-9 h-9 rounded-[10px] panel flex items-center justify-center text-[#9B83FF]"><Glyph name="agent" size={18} /></span>
+                      <span className="w-9 h-9 rounded-[10px] panel flex items-center justify-center text-[#B49BD9]"><Glyph name="agent" size={18} /></span>
                       <div className="min-w-0">
-                        <p className="text-[14px] text-[#F2F6FF] font-medium truncate">{ag.name}</p>
-                        <p className="text-[11px] text-[#55648A]">{ag.kind} · policy v{ag.policy?.version ?? "—"} · <MonoId value={ag.publicKey} display={6} /></p>
+                        <p className="text-[14px] text-[#F5F2E8] font-medium truncate">{ag.name}</p>
+                        <p className="text-[11px] text-[#6E7A62]">{ag.kind} · policy v{ag.policy?.version ?? "—"} · <MonoId value={ag.publicKey} display={6} /></p>
                       </div>
                     </div>
                     <StateChip state={ag.status} pulse={ag.status === "ACTIVE"} />
                   </div>
                   {ag.policy && (
-                    <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-[#7C8DB0]">
-                      <span>Max tx <span className="tabular text-[#B8C4DE]">{formatMinor(ag.policy.maxTxAmountMinor, "XLM")} XLM</span></span>
-                      <span>Daily <span className="tabular text-[#B8C4DE]">{formatMinor(ag.policy.dailyBudgetMinor, "XLM")}</span></span>
-                      <span>Approval above <span className="tabular text-[#F2BC68]">{formatMinor(ag.policy.approvalThresholdMinor, "XLM")}</span></span>
+                    <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-[#97A18B]">
+                      <span>Max tx <span className="tabular text-[#C8CCBB]">{formatMinor(ag.policy.maxTxAmountMinor, "XLM")} XLM</span></span>
+                      <span>Daily <span className="tabular text-[#C8CCBB]">{formatMinor(ag.policy.dailyBudgetMinor, "XLM")}</span></span>
+                      <span>Approval above <span className="tabular text-[#DCB264]">{formatMinor(ag.policy.approvalThresholdMinor, "XLM")}</span></span>
                     </div>
                   )}
+                  {(() => {
+                    const todayKey = new Date().toISOString().slice(0, 10);
+                    const todaySpend = ag.spend?.find((s) => s.periodKind === "DAY" && s.periodKey === todayKey);
+                    if (!ag.policy || !todaySpend || todaySpend.spentMinor === "0") return null;
+                    return (
+                      <div className="mt-2.5">
+                        <MeterBar used={Number(todaySpend.spentMinor)} limit={Number(ag.policy.dailyBudgetMinor)} height={6} />
+                      </div>
+                    );
+                  })()}
                   <div className="mt-2.5"><AgentPermissionMatrix permitted={ops} kind={ag.kind} /></div>
                 </button>
               </Rise>
@@ -120,32 +189,40 @@ export default function AgentsPage() {
             <Panel title={agent.name} glyph="agent" subtitle={`${agent.kind} · ${agent.status}`}>
               <div className="flex flex-col gap-3 text-[12px]">
                 <div className="grid grid-cols-2 gap-2">
-                  <div className="panel px-3 py-2"><p className="text-[10.5px] text-[#55648A]">Monthly budget</p><p className="tabular text-[#B8C4DE]">{agent.policy ? `${formatMinor(agent.policy.monthlyBudgetMinor, "XLM")} XLM` : "—"}</p></div>
-                  <div className="panel px-3 py-2"><p className="text-[10.5px] text-[#55648A]">Human approval</p><p className="text-[#B8C4DE]">{agent.policy?.requiresHumanApproval ? "required" : "not required"}</p></div>
+                  <div className="panel px-3 py-2"><p className="text-[10.5px] text-[#6E7A62]">Monthly budget</p><p className="tabular text-[#C8CCBB]">{agent.policy ? `${formatMinor(agent.policy.monthlyBudgetMinor, "XLM")} XLM` : "—"}</p></div>
+                  <div className="panel px-3 py-2"><p className="text-[10.5px] text-[#6E7A62]">Human approval</p><p className="text-[#C8CCBB]">{agent.policy?.requiresHumanApproval ? "required" : "not required"}</p></div>
                 </div>
-                <p className="text-[#7C8DB0] leading-relaxed">
+                <p className="text-[#97A18B] leading-relaxed">
                   The agent cannot raise its own limits, grant itself permissions, or settle disputed work. Any action outside{" "}
-                  <span className="mono text-[10.5px] text-[#9B83FF]">permittedOperations</span> is blocked and logged.
+                  <span className="mono text-[10.5px] text-[#B49BD9]">permittedOperations</span> is blocked and logged.
                 </p>
-                <Button size="sm" variant="danger" glyph="lock" loading={revoke.isPending} onClick={() => revoke.mutate(agent.id)}>Revoke agent</Button>
+                <div className="flex flex-wrap gap-2">
+                  {agent.status === "ACTIVE" && (
+                    <Button size="sm" variant="subtle" glyph="lock" loading={toggleStatus.isPending} onClick={() => toggleStatus.mutate({ id: agent.id, action: "suspend" })}>Suspend</Button>
+                  )}
+                  {agent.status === "SUSPENDED" && (
+                    <Button size="sm" glyph="check" loading={toggleStatus.isPending} onClick={() => toggleStatus.mutate({ id: agent.id, action: "resume" })}>Resume</Button>
+                  )}
+                  <Button size="sm" variant="danger" glyph="lock" loading={revoke.isPending} onClick={() => revoke.mutate(agent.id)}>Revoke agent</Button>
+                </div>
               </div>
             </Panel>
           )}
           <Panel title="Execution log" glyph="audit" subtitle="Tool calls with the recorded policy decision for each">
             <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto">
-              {executions.data?.executions.length === 0 && <p className="text-[12px] text-[#55648A]">No executions yet.</p>}
+              {executions.data?.executions.length === 0 && <p className="text-[12px] text-[#6E7A62]">No executions yet.</p>}
               {executions.data?.executions.map((e) => (
-                <div key={e.id} className="rounded-[10px] border border-[rgba(124,141,176,0.12)] px-3.5 py-2.5">
+                <div key={e.id} className="rounded-[10px] border border-[rgba(151,161,139,0.12)] px-3.5 py-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="mono text-[11px] text-[#B8C4DE] truncate">{e.tool}</span>
+                    <span className="mono text-[11px] text-[#C8CCBB] truncate">{e.tool}</span>
                     <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                      e.status === "OK" ? "text-[#35C995] bg-[rgba(53,201,149,0.1)]" :
-                      e.status === "BLOCKED_BY_POLICY" ? "text-[#FF647C] bg-[rgba(255,100,124,0.1)]" :
-                      e.status === "REQUIRES_APPROVAL" ? "text-[#F2BC68] bg-[rgba(242,188,104,0.1)]" : "text-[#55648A]"}`}>
+                      e.status === "OK" ? "text-[#62C795] bg-[rgba(98,199,149,0.1)]" :
+                      e.status === "BLOCKED_BY_POLICY" ? "text-[#E4656F] bg-[rgba(228,101,111,0.1)]" :
+                      e.status === "REQUIRES_APPROVAL" ? "text-[#DCB264] bg-[rgba(220,178,100,0.1)]" : "text-[#6E7A62]"}`}>
                       {e.status.replace(/_/g, " ")}
                     </span>
                   </div>
-                  <p className="text-[10.5px] text-[#55648A] mt-1">{e.agent.name} · {e.createdAt.slice(0, 16).replace("T", " ")}</p>
+                  <p className="text-[10.5px] text-[#6E7A62] mt-1">{e.agent.name} · {e.createdAt.slice(0, 16).replace("T", " ")}</p>
                 </div>
               ))}
             </div>
@@ -244,12 +321,12 @@ function SimulatorDialog({ agents, open, onClose }: { agents: Agent[]; open: boo
         {selected && <AgentPermissionMatrix permitted={JSON.parse(selected.policy?.permittedOperations ?? "[]")} attempted={attempted} kind={selected.kind} />}
         <Button glyph="shield" loading={simulate.isPending} disabled={!form.agentId} onClick={() => simulate.mutate()}>Evaluate policy</Button>
         {decision && (
-          <div className={`rounded-[12px] border px-4 py-3.5 ${decision.allowed ? (decision.requiresHumanApproval ? "border-[rgba(242,188,104,0.4)] bg-[rgba(242,188,104,0.06)]" : "border-[rgba(53,201,149,0.4)] bg-[rgba(53,201,149,0.06)]") : "border-[rgba(255,100,124,0.4)] bg-[rgba(255,100,124,0.06)]"}`}>
+          <div className={`rounded-[12px] border px-4 py-3.5 ${decision.allowed ? (decision.requiresHumanApproval ? "border-[rgba(220,178,100,0.4)] bg-[rgba(220,178,100,0.06)]" : "border-[rgba(98,199,149,0.4)] bg-[rgba(98,199,149,0.06)]") : "border-[rgba(228,101,111,0.4)] bg-[rgba(228,101,111,0.06)]"}`}>
             <p className="text-[13px] font-semibold">
               {decision.allowed ? (decision.requiresHumanApproval ? "ALLOWED — human approval required" : "ALLOWED") : "BLOCKED BY POLICY"}
-              <span className="ml-2 text-[11px] text-[#7C8DB0]">policy v{decision.policyVersion}</span>
+              <span className="ml-2 text-[11px] text-[#97A18B]">policy v{decision.policyVersion}</span>
             </p>
-            <ul className="mt-2 text-[12px] text-[#B8C4DE] list-disc pl-5">
+            <ul className="mt-2 text-[12px] text-[#C8CCBB] list-disc pl-5">
               {decision.reasons.map((r) => <li key={r}>{r}</li>)}
               {decision.reasons.length === 0 && <li>All deterministic checks passed</li>}
             </ul>

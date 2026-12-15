@@ -629,3 +629,12 @@ model DevVault {
   note      String   @default("")
   createdAt DateTime @default(now())
 }
+
+// Per-user notification read-state. Notifications themselves are derived live
+// from real operational state (approvals, disputes, deadlines, failures) —
+// only the "seen" boundary is persisted.
+model NotificationState {
+  id         String   @id @default(cuid())
+  userId     String   @unique
+  lastReadAt DateTime @default(now())
+}

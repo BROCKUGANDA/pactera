@@ -3,11 +3,12 @@
 // Treasury — on-chain observed balances vs internal projections (never
 // conflated), exposure map, deterministic cash-flow forecast, scheduled payments.
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
-import { PageHeader, Panel, Button, Stat, Skeleton, EmptyState, Field, Input, Dialog, Rise, MonoId } from "@/components/ui";
+import { PageHeader, Panel, Button, Stat, Skeleton, EmptyState, Field, Input, Dialog, Rise, MonoId, StateChip } from "@/components/ui";
 import { TreasuryExposureMap, MethodologyNote } from "@/components/widgets2";
+import { Countdown } from "@/components/bits";
 import { Glyph } from "@/components/glyphs";
 import { toast } from "@/components/shell";
 import { feedbackTone } from "@/lib/stores";
@@ -24,6 +25,8 @@ interface Treasury {
 }
 interface Forecast { points: { day: string; inflowMinor: string; outflowMinor: string; netMinor: string }[]; methodology: string }
 interface Intel { exposureByCounterparty: { counterparty: string; exposureMinor: string; display: string }[] }
+interface Scheduled { scheduled: { id: string; label: string; amountMinor: string; assetCode: string; dueAt: string; status: string }[] }
+interface Recon { entries: { id: string; txHash: string; direction: string; amountMinor: string; status: string; observedAt: string }[]; matched: number; unmatched: number; missing: number; healthy: boolean }
 
 export default function TreasuryPage() {
   const qc = useQueryClient();
@@ -31,6 +34,13 @@ export default function TreasuryPage() {
   const treasury = useQuery<Treasury>({ queryKey: ["treasury"], queryFn: () => api.get("/api/v1/treasury") });
   const forecast = useQuery<Forecast>({ queryKey: ["forecast"], queryFn: () => api.get("/api/v1/treasury?view=forecast&days=30") });
   const intel = useQuery<Intel>({ queryKey: ["intel"], queryFn: () => api.get("/api/v1/intelligence") });
+  const scheduled = useQuery<Scheduled>({ queryKey: ["scheduled"], queryFn: () => api.get("/api/v1/treasury?view=scheduled") });
+  const recon = useQuery<Recon>({ queryKey: ["recon"], queryFn: () => api.get("/api/v1/treasury?view=reconciliation") });
+
+  // ?new=schedule deep-link from the command palette
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("new") === "schedule") setScheduleOpen(true);
+  }, []);
 
   const provision = useMutation({
     mutationFn: () => api.post("/api/v1/treasury", { action: "provision", label: "Operations treasury" }),
@@ -40,6 +50,16 @@ export default function TreasuryPage() {
       qc.invalidateQueries({ queryKey: ["treasury"] });
     },
     onError: (e) => toast("err", "Provisioning failed", (e as ApiError).message),
+  });
+
+  const cancelScheduled = useMutation({
+    mutationFn: (id: string) => api.del(`/api/v1/treasury?id=${id}`),
+    onSuccess: () => {
+      toast("ok", "Scheduled payment cancelled", "The forecast updates immediately.");
+      qc.invalidateQueries({ queryKey: ["scheduled"] });
+      qc.invalidateQueries({ queryKey: ["forecast"] });
+    },
+    onError: (e) => toast("err", "Cancel failed", (e as ApiError).message),
   });
 
   const maxNet = forecast.data
@@ -55,6 +75,9 @@ export default function TreasuryPage() {
         subtitle="On-chain balances observed from Horizon, internal projections, exposure and forecast — each labeled for what it is"
         actions={
           <>
+            <a href="/api/v1/export/ledger" download className="inline-flex">
+              <Button variant="ghost" size="sm" glyph="evidence">Export ledger</Button>
+            </a>
             <Button variant="ghost" glyph="bell" onClick={() => setScheduleOpen(true)}>Schedule payment</Button>
             {!treasury.data?.balances.some((b) => b.kind === "OPERATIONS") && (
               <Button glyph="treasury" loading={provision.isPending} onClick={() => provision.mutate()}>Provision treasury</Button>
@@ -83,7 +106,7 @@ export default function TreasuryPage() {
                     return (
                       <div key={p.day} className="flex-1 flex flex-col justify-end group relative" style={{ minHeight: 8 }}>
                         <div
-                          className={`rounded-t-sm transition-all ${outflow ? "bg-gradient-to-t from-[#9B83FF33] to-[#F2BC68]" : "bg-gradient-to-t from-[#10172A] to-[#27D7B0]"}`}
+                          className={`rounded-t-sm transition-all ${outflow ? "bg-gradient-to-t from-[#9B83FF33] to-[#DCB264]" : "bg-gradient-to-t from-[#121710] to-[#58D9A0]"}`}
                           style={{ height: h }}
                         />
                         <span className="absolute -top-6 left-1/2 -translate-x-1/2 hidden group-hover:block whitespace-nowrap text-[10px] panel px-2 py-1 z-10 mono">
@@ -103,12 +126,12 @@ export default function TreasuryPage() {
             ) : (
               <div className="flex flex-col gap-2">
                 {treasury.data?.balances.map((b) => (
-                  <div key={b.address} className="flex items-center justify-between rounded-[10px] border border-[rgba(124,141,176,0.14)] px-4 py-3">
+                  <div key={b.address} className="flex items-center justify-between rounded-[10px] border border-[rgba(151,161,139,0.14)] px-4 py-3">
                     <div className="min-w-0">
-                      <p className="text-[13px] text-[#F2F6FF]">{b.label} <span className="chip chip-neutral ml-2">{b.kind}</span></p>
+                      <p className="text-[13px] text-[#F5F2E8]">{b.label} <span className="chip chip-neutral ml-2">{b.kind}</span></p>
                       <p className="mt-0.5"><MonoId value={b.address} display={10} /></p>
                     </div>
-                    <span className="tabular text-[14px] text-[#27D7B0]">{b.onChainDisplay}</span>
+                    <span className="tabular text-[14px] text-[#58D9A0]">{b.onChainDisplay}</span>
                   </div>
                 ))}
               </div>
@@ -116,23 +139,47 @@ export default function TreasuryPage() {
           </Panel>
         </div>
         <div className="flex flex-col gap-4">
+          <Panel title="Scheduled payments" glyph="bell" subtitle="Feeds the forecast — execution still requires authorization">
+            {scheduled.data?.scheduled.length === 0 ? (
+              <p className="text-[12px] text-[#6E7A62]">Nothing scheduled yet.</p>
+            ) : (
+              <div className="flex flex-col gap-2 max-h-56 overflow-y-auto">
+                {scheduled.data?.scheduled.filter((s) => s.status === "SCHEDULED").map((s) => (
+                  <div key={s.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] rounded-[10px] border border-[rgba(151,161,139,0.12)] px-3 py-2">
+                    <span className="text-[#F5F2E8] truncate flex-1 min-w-[120px]">{s.label}</span>
+                    <span className="tabular text-[#DCB264]">{formatMinor(s.amountMinor, s.assetCode)} {s.assetCode}</span>
+                    <Countdown to={s.dueAt} />
+                    <Button size="sm" variant="danger" glyph="close" loading={cancelScheduled.isPending} onClick={() => cancelScheduled.mutate(s.id)}>Cancel</Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+          <Panel title="Reconciliation status" glyph="audit" subtitle="Internal ledger ↔ Horizon observations">
+            <div className="grid grid-cols-3 gap-2 mb-2">
+              <div className="panel px-2.5 py-2 text-center"><p className="tabular font-display text-[17px] text-[#62C795]">{recon.data?.matched ?? 0}</p><p className="text-[10px] text-[#6E7A62]">matched</p></div>
+              <div className="panel px-2.5 py-2 text-center"><p className={`tabular font-display text-[17px] ${(recon.data?.unmatched ?? 0) > 0 ? "text-[#E4656F]" : "text-[#C8CCBB]"}`}>{recon.data?.unmatched ?? 0}</p><p className="text-[10px] text-[#6E7A62]">unmatched</p></div>
+              <div className="panel px-2.5 py-2 text-center"><p className={`tabular font-display text-[17px] ${(recon.data?.missing ?? 0) > 0 ? "text-[#DFA84E]" : "text-[#C8CCBB]"}`}>{recon.data?.missing ?? 0}</p><p className="text-[10px] text-[#6E7A62]">missing</p></div>
+            </div>
+            {recon.data?.healthy && <p className="text-[11px] text-[#62C795]">All internal records reconcile with on-chain observations.</p>}
+          </Panel>
           <Panel title="Exposure by counterparty" glyph="liquidity">
             <TreasuryExposureMap counterparties={intel.data?.exposureByCounterparty ?? []} exposureDisplay={treasury.data?.exposureDisplay} />
             <MethodologyNote source="Obligation registry" freshness="Live" methodology="Sum of unpaid milestone allocations per supplier across funded agreements where this organization is buyer." />
           </Panel>
           <Panel title="Escrow holdings" glyph="escrow">
             <div className="flex flex-col gap-2">
-              {treasury.data?.escrows.length === 0 && <p className="text-[12px] text-[#55648A]">No escrow yet.</p>}
+              {treasury.data?.escrows.length === 0 && <p className="text-[12px] text-[#6E7A62]">No escrow yet.</p>}
               {treasury.data?.escrows.map((e) => (
-                <div key={e.id} className="flex items-center justify-between text-[12px] px-3 py-2 rounded-[10px] border border-[rgba(124,141,176,0.12)]">
-                  <span className="mono text-[10.5px] text-[#55648A]">{e.agreement.reference}</span>
-                  <span className="tabular text-[#27D7B0]">{formatMinor((BigInt(e.fundedMinor) - BigInt(e.releasedMinor) - BigInt(e.refundedMinor) < 0n ? 0n : BigInt(e.fundedMinor) - BigInt(e.releasedMinor) - BigInt(e.refundedMinor)).toString(), "XLM")} XLM held</span>
+                <div key={e.id} className="flex items-center justify-between text-[12px] px-3 py-2 rounded-[10px] border border-[rgba(151,161,139,0.12)]">
+                  <span className="mono text-[10.5px] text-[#6E7A62]">{e.agreement.reference}</span>
+                  <span className="tabular text-[#58D9A0]">{formatMinor((BigInt(e.fundedMinor) - BigInt(e.releasedMinor) - BigInt(e.refundedMinor) < 0n ? 0n : BigInt(e.fundedMinor) - BigInt(e.releasedMinor) - BigInt(e.refundedMinor)).toString(), "XLM")} XLM held</span>
                 </div>
               ))}
             </div>
           </Panel>
           <Panel title="Ledger honesty" glyph="shield">
-            <p className="text-[12px] text-[#7C8DB0] leading-relaxed">{treasury.data?.disclosure}</p>
+            <p className="text-[12px] text-[#97A18B] leading-relaxed">{treasury.data?.disclosure}</p>
           </Panel>
         </div>
       </div>

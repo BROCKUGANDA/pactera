@@ -1,43 +1,44 @@
 @import "tailwindcss";
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   THE ORBITAL ATLAS — PACTERRA design system
-   A visual language inspired by orbital mechanics, precision instruments,
-   deep-space navigation and architectural glass.
+   TERRA FLUX — PACTERRA design system (Orbital Atlas · Terra edition)
+   A living-ledger visual language: deep botanical darks, warm parchment ink,
+   terracotta clay, moss jade and lichen gold. Survey-grid textures reference
+   land measurement — pacts recorded on territory, settlement you can audit.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 @theme {
   /* ── Foundation palette ── */
-  --color-void: #080B16;
-  --color-obsidian: #10172A;
-  --color-deep-orbit: #17233B;
-  --color-graphite: #26344B;
-  --color-graphite-soft: #33415C;
+  --color-void: #0B0E09;
+  --color-obsidian: #121710;
+  --color-deep-orbit: #1A2214;
+  --color-graphite: #29331F;
+  --color-graphite-soft: #354229;
 
   /* ── Signature ── */
-  --color-ion: #45E4FF;
-  --color-plasma: #27D7B0;
-  --color-solar: #F2BC68;
-  --color-nebula: #9B83FF;
+  --color-ion: #E88A5C;
+  --color-plasma: #58D9A0;
+  --color-solar: #DCB264;
+  --color-nebula: #B49BD9;
 
   /* ── Semantic ── */
-  --color-success: #35C995;
-  --color-warning: #F3B84F;
-  --color-danger: #FF647C;
-  --color-info: #68A9FF;
+  --color-success: #62C795;
+  --color-warning: #DFA84E;
+  --color-danger: #E4656F;
+  --color-info: #82AEDC;
 
   /* ── Surface elevations (dark) ── */
-  --color-surface-0: #080B16;
-  --color-surface-1: #0C1220;
-  --color-surface-2: #10172A;
-  --color-surface-3: #17233B;
-  --color-surface-4: #1D2C49;
+  --color-surface-0: #0B0E09;
+  --color-surface-1: #0F130B;
+  --color-surface-2: #121710;
+  --color-surface-3: #1A2214;
+  --color-surface-4: #222C1B;
 
   /* ── Text ── */
-  --color-ink-hi: #F2F6FF;
-  --color-ink-med: #B8C4DE;
-  --color-ink-lo: #7C8DB0;
-  --color-ink-faint: #55648A;
+  --color-ink-hi: #F5F2E8;
+  --color-ink-med: #C8CCBB;
+  --color-ink-lo: #97A18B;
+  --color-ink-faint: #6E7A62;
 
   /* ── Fonts ── */
   --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
@@ -64,8 +65,9 @@ html {
 
 body {
   background:
-    radial-gradient(1200px 800px at 85% -10%, rgba(155, 131, 255, 0.07), transparent 60%),
-    radial-gradient(900px 700px at -10% 20%, rgba(69, 228, 255, 0.05), transparent 55%),
+    radial-gradient(1100px 760px at 88% -12%, rgba(180, 155, 217, 0.06), transparent 60%),
+    radial-gradient(950px 720px at -8% 18%, rgba(88, 217, 160, 0.05), transparent 55%),
+    radial-gradient(800px 600px at 55% 108%, rgba(232, 138, 92, 0.05), transparent 55%),
     var(--color-void);
   color: var(--color-ink-hi);
   font-family: var(--font-body);
@@ -76,7 +78,7 @@ body {
 }
 
 ::selection {
-  background: rgba(69, 228, 255, 0.25);
+  background: rgba(232, 138, 92, 0.25);
   color: var(--color-ink-hi);
 }
 
@@ -90,8 +92,8 @@ body {
 /* ── Scrollbars ───────────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #1D2C49; border-radius: 8px; border: 2px solid var(--color-void); }
-::-webkit-scrollbar-thumb:hover { background: #26344B; }
+::-webkit-scrollbar-thumb { background: #222C1B; border-radius: 8px; border: 2px solid var(--color-void); }
+::-webkit-scrollbar-thumb:hover { background: #29331F; }
 
 /* ── Tabular financial numerals ───────────────────────────────── */
 .tabular {
@@ -106,49 +108,62 @@ body {
 
 /* ── Signature surfaces ───────────────────────────────────────── */
 .panel {
-  background: linear-gradient(180deg, rgba(23, 35, 59, 0.55), rgba(16, 23, 42, 0.75));
-  border: 1px solid rgba(69, 228, 255, 0.10);
+  background: linear-gradient(180deg, rgba(26, 34, 20, 0.55), rgba(18, 23, 16, 0.75));
+  border: 1px solid rgba(232, 138, 92, 0.10);
   border-radius: 14px;
   backdrop-filter: blur(6px);
 }
 
 .panel-glass {
-  background: linear-gradient(160deg, rgba(38, 52, 75, 0.38), rgba(16, 23, 42, 0.6));
-  border: 1px solid rgba(124, 141, 176, 0.14);
+  background: linear-gradient(160deg, rgba(41, 51, 31, 0.38), rgba(18, 23, 16, 0.6));
+  border: 1px solid rgba(151, 161, 139, 0.14);
   border-radius: 14px;
   backdrop-filter: blur(10px);
 }
 
 .panel-glow {
   box-shadow:
-    0 0 0 1px rgba(69, 228, 255, 0.08),
-    0 8px 32px -8px rgba(8, 11, 22, 0.9),
+    0 0 0 1px rgba(232, 138, 92, 0.08),
+    0 8px 32px -8px rgba(11, 14, 9, 0.9),
     inset 0 1px 0 rgba(242, 246, 255, 0.04);
 }
 
-.hairline { border-color: rgba(124, 141, 176, 0.14); }
+.hairline { border-color: rgba(151, 161, 139, 0.14); }
 
 /* ── Gradients (used purposefully, never on every card) ───────── */
-.grad-ion-flux { background-image: linear-gradient(100deg, #45E4FF, #27D7B0); }
-.grad-stellar-passage { background-image: linear-gradient(100deg, #5A6CFF, #9B83FF); }
-.grad-solar-horizon { background-image: linear-gradient(100deg, #F2BC68, #F3B84F); }
+.grad-ion-flux { background-image: linear-gradient(100deg, #E88A5C, #DCB264); }
+.grad-stellar-passage { background-image: linear-gradient(100deg, #58D9A0, #B49BD9); }
+.grad-solar-horizon { background-image: linear-gradient(100deg, #DCB264, #E88A5C); }
 .grad-transaction-flow {
-  background-image: linear-gradient(90deg, rgba(69, 228, 255, 0.0), rgba(69, 228, 255, 0.9), rgba(39, 215, 176, 0.9), rgba(39, 215, 176, 0.0));
+  background-image: linear-gradient(90deg, rgba(232, 138, 92, 0.0), rgba(232, 138, 92, 0.9), rgba(88, 217, 160, 0.9), rgba(88, 217, 160, 0.0));
 }
 
 .text-grad-ion {
-  background-image: linear-gradient(100deg, #45E4FF 10%, #27D7B0 90%);
+  background-image: linear-gradient(100deg, #E88A5C 10%, #58D9A0 90%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+/* ── Terra survey texture — contour grid for hero/instrument areas ── */
+.terra-survey {
+  background-image:
+    repeating-linear-gradient(0deg, rgba(151, 161, 139, 0.045) 0px, rgba(151, 161, 139, 0.045) 1px, transparent 1px, transparent 44px),
+    repeating-linear-gradient(90deg, rgba(151, 161, 139, 0.045) 0px, rgba(151, 161, 139, 0.045) 1px, transparent 1px, transparent 44px);
+}
+
+.terra-ridge {
+  background-image:
+    repeating-radial-gradient(circle at 18% 82%, transparent 0px, transparent 46px, rgba(88, 217, 160, 0.05) 47px, transparent 48px),
+    repeating-radial-gradient(circle at 84% 12%, transparent 0px, transparent 58px, rgba(232, 138, 92, 0.045) 59px, transparent 60px);
 }
 
 /* ── Instrument ticks (navigation indicator, meters) ──────────── */
 .tick-scale {
   background-image: repeating-linear-gradient(
     90deg,
-    rgba(124, 141, 176, 0.25) 0px,
-    rgba(124, 141, 176, 0.25) 1px,
+    rgba(151, 161, 139, 0.25) 0px,
+    rgba(151, 161, 139, 0.25) 1px,
     transparent 1px,
     transparent 8px
   );
@@ -169,14 +184,14 @@ body {
   border: 1px solid;
 }
 
-.chip-ready    { color: #45E4FF; border-color: rgba(69,228,255,.3);  background: rgba(69,228,255,.08); }
-.chip-progress { color: #F2BC68; border-color: rgba(242,188,104,.3); background: rgba(242,188,104,.08); }
-.chip-verified { color: #27D7B0; border-color: rgba(39,215,176,.3);  background: rgba(39,215,176,.08); }
-.chip-released { color: #35C995; border-color: rgba(53,201,149,.3);  background: rgba(53,201,149,.08); }
-.chip-dispute  { color: #FF647C; border-color: rgba(255,100,124,.3); background: rgba(255,100,124,.08); }
-.chip-hold     { color: #F3B84F; border-color: rgba(243,184,79,.3);  background: rgba(243,184,79,.08); }
-.chip-muted    { color: #7C8DB0; border-color: rgba(124,141,176,.25); background: rgba(124,141,176,.08); }
-.chip-neutral  { color: #B8C4DE; border-color: rgba(184,196,222,.25); background: rgba(184,196,222,.07); }
+.chip-ready    { color: #E88A5C; border-color: rgba(232,138,92,.3);  background: rgba(232,138,92,.08); }
+.chip-progress { color: #DCB264; border-color: rgba(220,178,100,.3); background: rgba(220,178,100,.08); }
+.chip-verified { color: #58D9A0; border-color: rgba(88,217,160,.3);  background: rgba(88,217,160,.08); }
+.chip-released { color: #62C795; border-color: rgba(98,199,149,.3);  background: rgba(98,199,149,.08); }
+.chip-dispute  { color: #E4656F; border-color: rgba(228,101,111,.3); background: rgba(228,101,111,.08); }
+.chip-hold     { color: #DFA84E; border-color: rgba(223,168,78,.3);  background: rgba(223,168,78,.08); }
+.chip-muted    { color: #97A18B; border-color: rgba(151,161,139,.25); background: rgba(151,161,139,.08); }
+.chip-neutral  { color: #C8CCBB; border-color: rgba(200,204,187,.25); background: rgba(200,204,187,.07); }
 
 .chip-dot::before {
   content: "";
@@ -213,23 +228,23 @@ body {
 .skeleton {
   position: relative;
   overflow: hidden;
-  background: rgba(38, 52, 75, 0.35);
+  background: rgba(41, 51, 31, 0.35);
   border-radius: 8px;
 }
 .skeleton::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(124, 141, 176, 0.12), transparent);
+  background: linear-gradient(90deg, transparent, rgba(151, 161, 139, 0.12), transparent);
   animation: skeleton-sweep 1.6s var(--ease-instrument) infinite;
 }
 
 /* ── Orbit engine canvas frame ────────────────────────────────── */
 .orbit-frame {
-  border: 1px solid rgba(69, 228, 255, 0.12);
+  border: 1px solid rgba(232, 138, 92, 0.12);
   border-radius: 16px;
   background:
-    radial-gradient(600px 400px at 50% 60%, rgba(23, 35, 59, 0.6), rgba(8, 11, 22, 0.9));
+    radial-gradient(600px 400px at 50% 60%, rgba(26, 34, 20, 0.6), rgba(11, 14, 9, 0.9));
   overflow: hidden;
 }
 
@@ -243,22 +258,22 @@ body {
   text-transform: uppercase;
   color: var(--color-ink-lo);
   padding: 10px 14px;
-  border-bottom: 1px solid rgba(124, 141, 176, 0.14);
+  border-bottom: 1px solid rgba(151, 161, 139, 0.14);
   white-space: nowrap;
 }
 .data-table td {
   padding: 12px 14px;
-  border-bottom: 1px solid rgba(124, 141, 176, 0.08);
+  border-bottom: 1px solid rgba(151, 161, 139, 0.08);
   color: var(--color-ink-med);
   vertical-align: middle;
 }
-.data-table tr:hover td { background: rgba(23, 35, 59, 0.45); }
+.data-table tr:hover td { background: rgba(26, 34, 20, 0.45); }
 
 /* ── Inputs ───────────────────────────────────────────────────── */
 .field {
   width: 100%;
-  background: rgba(8, 11, 22, 0.6);
-  border: 1px solid rgba(124, 141, 176, 0.22);
+  background: rgba(11, 14, 9, 0.6);
+  border: 1px solid rgba(151, 161, 139, 0.22);
   border-radius: 10px;
   padding: 9px 12px;
   color: var(--color-ink-hi);
@@ -268,8 +283,8 @@ body {
 .field::placeholder { color: var(--color-ink-faint); }
 .field:focus {
   outline: none;
-  border-color: rgba(69, 228, 255, 0.6);
-  box-shadow: 0 0 0 3px rgba(69, 228, 255, 0.12);
+  border-color: rgba(232, 138, 92, 0.6);
+  box-shadow: 0 0 0 3px rgba(232, 138, 92, 0.12);
 }
 .field-label {
   display: block;
@@ -294,8 +309,8 @@ body {
   font-weight: 500;
   transition: color 160ms var(--ease-instrument), background 160ms var(--ease-instrument);
 }
-.nav-item:hover { color: var(--color-ink-hi); background: rgba(23, 35, 59, 0.6); }
-.nav-item.active { color: var(--color-ion); background: rgba(69, 228, 255, 0.08); }
+.nav-item:hover { color: var(--color-ink-hi); background: rgba(26, 34, 20, 0.6); }
+.nav-item.active { color: var(--color-ion); background: rgba(232, 138, 92, 0.08); }
 .nav-item.active::before {
   content: "";
   position: absolute;
@@ -305,5 +320,5 @@ body {
   width: 2px;
   border-radius: 2px;
   background: var(--color-ion);
-  box-shadow: 0 0 10px rgba(69, 228, 255, 0.7);
+  box-shadow: 0 0 10px rgba(232, 138, 92, 0.7);
 }

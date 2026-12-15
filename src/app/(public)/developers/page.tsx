@@ -22,17 +22,17 @@ const ENDPOINTS: [string, string, string][] = [
 export default function DevelopersPage() {
   return (
     <div className="min-h-screen">
-      <header className="border-b border-[rgba(124,141,176,0.12)]">
+      <header className="border-b border-[rgba(151,161,139,0.12)]">
         <div className="max-w-6xl mx-auto px-6 h-16 flex items-center gap-3">
           <Link href="/" className="flex items-center gap-2.5"><PacterraMark size={26} /><span className="font-display font-semibold tracking-[0.22em]">PACTERRA</span></Link>
           <span className="flex-1" />
-          <Link href="/signin" className="text-[13px] text-[#B8C4DE]">Sign in</Link>
+          <Link href="/signin" className="text-[13px] text-[#C8CCBB]">Sign in</Link>
         </div>
       </header>
       <div className="max-w-6xl mx-auto px-6 py-16">
-        <p className="mono text-[11px] tracking-[0.28em] text-[#45E4FF] mb-3">INTEGRATION NETWORK</p>
+        <p className="mono text-[11px] tracking-[0.28em] text-[#E88A5C] mb-3">INTEGRATION NETWORK</p>
         <h1 className="font-display text-[36px] font-semibold">Developer API</h1>
-        <p className="text-[14.5px] text-[#B8C4DE] mt-3 max-w-2xl">
+        <p className="text-[14.5px] text-[#C8CCBB] mt-3 max-w-2xl">
           Typed REST API with stable error codes, idempotency keys on every financial instruction, HMAC-signed webhooks and
           scoped API credentials. Server state is the single source of financial truth — the API never trusts client claims.
         </p>
@@ -43,8 +43,8 @@ export default function DevelopersPage() {
             <tbody>
               {ENDPOINTS.map(([m, p, d]) => (
                 <tr key={p + m}>
-                  <td><span className={`mono text-[10.5px] px-1.5 py-0.5 rounded ${m === "GET" ? "text-[#68A9FF] bg-[rgba(104,169,255,0.1)]" : "text-[#35C995] bg-[rgba(53,201,149,0.1)]"}`}>{m}</span></td>
-                  <td className="mono text-[12px] text-[#F2F6FF]">{p}</td>
+                  <td><span className={`mono text-[10.5px] px-1.5 py-0.5 rounded ${m === "GET" ? "text-[#82AEDC] bg-[rgba(130,174,220,0.1)]" : "text-[#62C795] bg-[rgba(98,199,149,0.1)]"}`}>{m}</span></td>
+                  <td className="mono text-[12px] text-[#F5F2E8]">{p}</td>
                   <td className="text-[12.5px]">{d}</td>
                 </tr>
               ))}
@@ -59,18 +59,18 @@ export default function DevelopersPage() {
             { glyph: "audit" as const, t: "Idempotency", d: "Financial instructions carry server-generated idempotency keys (fund_<agreement>, release_<obligation>, refund_<scope>) — duplicate submissions can never double-spend." },
           ].map((c) => (
             <div key={c.t} className="panel px-5 py-5">
-              <span className="text-[#45E4FF]"><Glyph name={c.glyph} size={20} /></span>
+              <span className="text-[#E88A5C]"><Glyph name={c.glyph} size={20} /></span>
               <p className="font-display text-[15px] font-semibold mt-2.5">{c.t}</p>
-              <p className="text-[12.5px] text-[#7C8DB0] mt-1.5 leading-relaxed">{c.d}</p>
+              <p className="text-[12.5px] text-[#97A18B] mt-1.5 leading-relaxed">{c.d}</p>
             </div>
           ))}
         </div>
 
         <div className="panel px-5 py-5 mt-10">
           <p className="field-label">Soroban contract suite</p>
-          <p className="text-[13px] text-[#B8C4DE] leading-relaxed">
+          <p className="text-[13px] text-[#C8CCBB] leading-relaxed">
             Six narrowly-scoped contracts (Agreement Registry, Escrow Vault, Obligation Controller, Evidence Registry,
-            Authorization Policy, Fee Router) ship in <code className="mono text-[12px] text-[#68A9FF]">/contracts</code> with
+            Authorization Policy, Fee Router) ship in <code className="mono text-[12px] text-[#82AEDC]">/contracts</code> with
             Rust tests and deployment instructions. The platform's settlement executor adapter activates the Soroban rail
             automatically once the vault contract is deployed and configured.
           </p>

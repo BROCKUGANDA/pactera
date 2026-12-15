@@ -10,6 +10,8 @@ interface ShellState {
   toggleSound: () => void;
   paletteOpen: boolean;
   setPaletteOpen: (open: boolean) => void;
+  shortcutsOpen: boolean;
+  toggleShortcuts: () => void;
 }
 
 export const useShell = create<ShellState>()(
@@ -21,6 +23,8 @@ export const useShell = create<ShellState>()(
       toggleSound: () => set((s) => ({ soundEnabled: !s.soundEnabled })),
       paletteOpen: false,
       setPaletteOpen: (open) => set({ paletteOpen: open }),
+      shortcutsOpen: false,
+      toggleShortcuts: () => set((s) => ({ shortcutsOpen: !s.shortcutsOpen })),
     }),
     { name: "pacterra-shell" }
   )

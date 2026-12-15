@@ -4,13 +4,14 @@
 // corrections. Hash integrity ≠ real-world truth; the distinction is enforced
 // in copy and in data.
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
-import { PageHeader, Panel, Button, StateChip, Skeleton, EmptyState, Progress, MonoId, Dialog, Textarea, Rise, ErrorNote } from "@/components/ui";
+import { PageHeader, Panel, Button, StateChip, Skeleton, EmptyState, Progress, MonoId, Dialog, Textarea, Rise, ErrorNote, Stat } from "@/components/ui";
 import { ProofConstellation } from "@/components/widgets";
 import { Glyph } from "@/components/glyphs";
 import { toast } from "@/components/shell";
+import { CopyButton } from "@/components/bits";
 
 interface Bundle {
   id: string; name: string; status: string; completeness: number; submittedAt?: string;
@@ -22,12 +23,35 @@ interface Integrity { hashValid: boolean; signatureValid: boolean | null; signer
 export default function ProofPage() {
   const qc = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [kindFilter, setKindFilter] = useState<string>("ALL");
   const bundles = useQuery<{ bundles: Bundle[] }>({ queryKey: ["bundles"], queryFn: () => api.get("/api/v1/evidence") });
   const integrity = useQuery<Integrity>({
     queryKey: ["integrity", selected],
     queryFn: () => api.get(`/api/v1/evidence/integrity/${selected}`),
     enabled: !!selected,
   });
+
+  const filtered = useMemo(() => {
+    const all = bundles.data?.bundles ?? [];
+    return all.filter((b) => {
+      const statusOk = statusFilter === "ALL" ||
+        (statusFilter === "PENDING_REVIEW" ? ["SUBMITTED", "CHALLENGED"].includes(b.status) : b.status === statusFilter);
+      const kindOk = kindFilter === "ALL" || b.evidences.some((e) => e.kind === kindFilter);
+      return statusOk && kindOk;
+    });
+  }, [bundles.data, statusFilter, kindFilter]);
+
+  const stats = useMemo(() => {
+    const all = bundles.data?.bundles ?? [];
+    const evidences = all.flatMap((b) => b.evidences);
+    return {
+      bundles: all.length,
+      pending: all.filter((b) => ["SUBMITTED", "CHALLENGED"].includes(b.status)).length,
+      verified: evidences.filter((e) => e.status === "VERIFIED").length,
+      signed: evidences.filter((e) => e.signature).length,
+    };
+  }, [bundles.data]);
 
   const review = useMutation({
     mutationFn: (v: { bundleId: string; approve: boolean }) =>
@@ -58,37 +82,63 @@ export default function ProofPage() {
         title="Evidence & Verification"
         subtitle="Signed attestations, document integrity hashes, verifier review, challenges and provenance"
       />
+
+      {/* Proof network stats */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+        <Stat label="Bundles" value={String(stats.bundles)} glyph="proof" detail="Across all agreements" />
+        <Stat label="Awaiting review" value={String(stats.pending)} glyph="verification" accent="solar" detail="Verifier action required" />
+        <Stat label="Verified evidence" value={String(stats.verified)} glyph="check" accent="plasma" detail="Integrity + review passed" />
+        <Stat label="Signed records" value={String(stats.signed)} glyph="lock" accent="nebula" detail="Issuer key signatures" />
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap gap-1.5 mb-5">
+        {["ALL", "PENDING_REVIEW", "COMPLETE", "INCOMPLETE", "CHALLENGED"].map((s) => (
+          <button key={s} onClick={() => setStatusFilter(s)} className={`chip ${statusFilter === s ? "chip-ready" : "chip-muted"}`}>
+            {s.replace(/_/g, " ").toLowerCase()}
+          </button>
+        ))}
+        <span className="w-px bg-[rgba(151,161,139,0.2)] mx-1" />
+        {["ALL", "ATTESTATION", "DOCUMENT", "INSPECTION", "SERIALS", "DECLARATION", "ACCEPTANCE"].map((s) => (
+          <button key={s} onClick={() => setKindFilter(s)} className={`chip ${kindFilter === s ? "chip-verified" : "chip-muted"}`}>
+            {s.toLowerCase()}
+          </button>
+        ))}
+      </div>
       <div className="grid xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2 flex flex-col gap-3">
           {bundles.isLoading && <Skeleton h={160} />}
           {bundles.data?.bundles.length === 0 && (
             <EmptyState glyph="proof" title="No proof bundles yet" detail="Evidence is submitted against agreement obligations from the agreement workspace." />
           )}
-          {bundles.data?.bundles.map((b, i) => (
+          {!bundles.isLoading && filtered.length === 0 && bundles.data && bundles.data.bundles.length > 0 && (
+            <EmptyState glyph="search" title="No bundles match the filters" detail="Clear a filter to see more of the proof network." />
+          )}
+          {filtered.map((b, i) => (
             <Rise key={b.id} i={i}>
               <button
                 onClick={() => setSelected(b.id === selected ? null : b.id)}
-                className={`panel px-5 py-4 w-full text-left transition-colors ${selected === b.id ? "border-[rgba(69,228,255,0.45)]" : ""}`}
+                className={`panel px-5 py-4 w-full text-left transition-colors ${selected === b.id ? "border-[rgba(232,138,92,0.45)]" : ""}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2.5">
-                      <span className="mono text-[10.5px] text-[#55648A]">{b.obligation.agreement.reference} · {b.obligation.key}</span>
+                      <span className="mono text-[10.5px] text-[#6E7A62]">{b.obligation.agreement.reference} · {b.obligation.key}</span>
                       <StateChip state={b.status} pulse={b.status === "SUBMITTED"} />
                     </div>
-                    <p className="text-[14px] text-[#F2F6FF] mt-1 truncate">{b.name}</p>
+                    <p className="text-[14px] text-[#F5F2E8] mt-1 truncate">{b.name}</p>
                   </div>
                   <div className="w-40">
-                    <p className="text-[10.5px] text-[#55648A] mb-1">Completeness {b.completeness}%</p>
+                    <p className="text-[10.5px] text-[#6E7A62] mb-1">Completeness {b.completeness}%</p>
                     <Progress value={b.completeness} accent={b.completeness === 100 ? "plasma" : "solar"} />
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {b.evidences.map((e) => (
                     <span key={e.id} className={`mono text-[10px] px-1.5 py-0.5 rounded border ${
-                      e.status === "VERIFIED" ? "text-[#35C995] border-[rgba(53,201,149,0.35)]" :
-                      e.status === "REJECTED" ? "text-[#FF647C] border-[rgba(255,100,124,0.35)]" :
-                      "text-[#F2BC68] border-[rgba(242,188,104,0.35)]"}`}>
+                      e.status === "VERIFIED" ? "text-[#62C795] border-[rgba(98,199,149,0.35)]" :
+                      e.status === "REJECTED" ? "text-[#E4656F] border-[rgba(228,101,111,0.35)]" :
+                      "text-[#DCB264] border-[rgba(220,178,100,0.35)]"}`}>
                       {e.kind}
                     </span>
                   ))}
@@ -122,18 +172,21 @@ export default function ProofPage() {
                       <button
                         key={e.id}
                         onClick={() => { setSelected(e.id); }}
-                        className="text-left rounded-[10px] border border-[rgba(124,141,176,0.14)] px-3.5 py-3 hover:border-[rgba(69,228,255,0.4)] transition-colors"
+                        className="text-left rounded-[10px] border border-[rgba(151,161,139,0.14)] px-3.5 py-3 hover:border-[rgba(232,138,92,0.4)] transition-colors"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-[12.5px] text-[#F2F6FF]">{e.title}</span>
+                          <span className="text-[12.5px] text-[#F5F2E8]">{e.title}</span>
                           <StateChip state={e.status} />
                         </div>
-                        <p className="mt-1"><MonoId value={e.contentHash} display={12} /></p>
-                        {e.signature && <p className="text-[10.5px] text-[#9B83FF] mt-0.5 flex items-center gap-1"><Glyph name="lock" size={11} /> signed by issuer key</p>}
+                        <p className="mt-1 flex items-center gap-2">
+                          <MonoId value={e.contentHash} display={12} />
+                          <CopyButton value={e.contentHash} label="copy hash" />
+                        </p>
+                        {e.signature && <p className="text-[10.5px] text-[#B49BD9] mt-0.5 flex items-center gap-1"><Glyph name="lock" size={11} /> signed by issuer key</p>}
                         {isSel && integrity.data && (
                           <p className="mt-1.5 text-[11px]">
-                            integrity {integrity.data.hashValid ? <span className="text-[#35C995]">valid</span> : <span className="text-[#FF647C]">INVALID</span>}
-                            {e.signature && <> · signature {integrity.data.signatureValid ? <span className="text-[#35C995]">valid</span> : <span className="text-[#FF647C]">INVALID</span>}</>}
+                            integrity {integrity.data.hashValid ? <span className="text-[#62C795]">valid</span> : <span className="text-[#E4656F]">INVALID</span>}
+                            {e.signature && <> · signature {integrity.data.signatureValid ? <span className="text-[#62C795]">valid</span> : <span className="text-[#E4656F]">INVALID</span>}</>}
                           </p>
                         )}
                       </button>
@@ -144,8 +197,8 @@ export default function ProofPage() {
             </>
           )}
           <Panel title="What evidence proves" glyph="shield">
-            <p className="text-[12px] text-[#7C8DB0] leading-relaxed">
-              A content hash proves the document you see is the document that was anchored — <span className="text-[#B8C4DE]">integrity, not truth</span>.
+            <p className="text-[12px] text-[#97A18B] leading-relaxed">
+              A content hash proves the document you see is the document that was anchored — <span className="text-[#C8CCBB]">integrity, not truth</span>.
               Physical claims require accountable attestations from identified issuers and authorized review. PACTERRA never conflates the two.
             </p>
           </Panel>

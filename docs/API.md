@@ -88,3 +88,20 @@ X-PACTERRA-Signature: t=<unix_ts>,v1=<hex_hmac>
 v1 = HMAC_SHA256(secret, "<ts>.<raw_body>")
 ```
 Verify with your endpoint secret (shown once at registration). Reject if `t` is stale (recommend ±5 minutes).
+
+## Session 2 additions (2026-12-15)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/v1/search?q=` | Tenant-scoped global search (agreements, RFQs, suppliers, agents, evidence, instructions) |
+| GET | `/api/v1/notifications` | Derived notification feed + unread count |
+| POST | `/api/v1/notifications` | `{action:"mark_all_read"}` — persists read boundary |
+| GET | `/api/v1/events/stream` | SSE live domain events (cursor-based, 15s heartbeat) |
+| GET | `/api/v1/export/{entity}` | CSV: agreements, obligations, ledger, receipts, audit, agents, quotes, scheduled |
+| GET | `/api/v1/catalog?scope=mine\|market` | Supplier catalog / verified-supplier marketplace |
+| POST | `/api/v1/catalog` | `{action:"create", ...}` — catalog item (supplier orgs) |
+| PATCH | `/api/v1/catalog` | `{id, active}` — toggle item |
+| POST | `/api/v1/procurement` | new actions: `decide_quote`, `clone_request`, `cancel_request`; `GET ?view=stats` |
+| POST | `/api/v1/treasury` | new action: `schedule_payment`; `GET ?view=scheduled\|accounts`; `DELETE ?id=` cancels |
+| PUT | `/api/v1/agents/{id}` | `{action:"suspend"\|"resume"}` — agent kill-switch |
+| POST | `/api/v1/organization` | new actions: `update_org`, `revoke_sessions`, `verify_audit_chain`; `GET ?view=audit\|sessions` supports filters |

@@ -53,7 +53,7 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
             <PacterraMark size={36} />
             <div>
               <PacterraWordmark />
-              <p className="text-[11px] text-[#55648A] tracking-wide mt-0.5">
+              <p className="text-[11px] text-[#6E7A62] tracking-wide mt-0.5">
                 {mode === "signin" ? "Operate your commercial infrastructure" : "Register a commercial workspace"}
               </p>
             </div>
@@ -92,15 +92,15 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
               {mode === "signin" ? "Enter command centre" : "Create workspace"}
             </Button>
           </form>
-          <p className="mt-5 text-[12px] text-[#7C8DB0] text-center">
+          <p className="mt-5 text-[12px] text-[#97A18B] text-center">
             {mode === "signin" ? (
-              <>New to PACTERRA? <a href="/signup" className="text-[#45E4FF] hover:underline">Register a workspace</a></>
+              <>New to PACTERRA? <a href="/signup" className="text-[#E88A5C] hover:underline">Register a workspace</a></>
             ) : (
-              <>Already operating? <a href="/signin" className="text-[#45E4FF] hover:underline">Sign in</a></>
+              <>Already operating? <a href="/signin" className="text-[#E88A5C] hover:underline">Sign in</a></>
             )}
           </p>
         </div>
-        <p className="mt-4 text-[10.5px] text-[#55648A] text-center flex items-center justify-center gap-1.5">
+        <p className="mt-4 text-[10.5px] text-[#6E7A62] text-center flex items-center justify-center gap-1.5">
           <Glyph name="shield" size={12} /> Sessions are httpOnly · passwords hashed · tenant isolation enforced on every query
         </p>
       </Rise>

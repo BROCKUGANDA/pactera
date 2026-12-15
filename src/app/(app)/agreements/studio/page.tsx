@@ -4,8 +4,8 @@
 // editor: milestones, allocations, dependency DAG (cycle-rejected server-side
 // too), evidence requirements and settlement policy. Templates seed the graph.
 
-import React, { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import React, { useMemo, useState, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import { PageHeader, Panel, Button, Field, Input, Textarea, Select, ErrorNote, Rise } from "@/components/ui";
@@ -48,11 +48,19 @@ export default function StudioPage() {
   const [obligations, setObligations] = useState<Oblig[]>(TEMPLATES["solar-equipment-3-milestone"]);
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const searchParams = useSearchParams();
 
   const applyTemplate = (key: string) => {
     setForm((f) => ({ ...f, templateKey: key }));
     setObligations(TEMPLATES[key] ?? []);
   };
+
+  // ?template=key deep-link — template library and command palette hand off here
+  useEffect(() => {
+    const key = searchParams.get("template");
+    if (key && TEMPLATES[key]) applyTemplate(key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const graphNodes = useMemo(
     () =>
@@ -137,17 +145,17 @@ export default function StudioPage() {
           <Panel title="Obligations" glyph="obligation" subtitle={`${obligations.length} milestones · allocations must sum to total`}>
             <div className="flex flex-col gap-2.5">
               {obligations.map((o) => (
-                <div key={o.key} className={`rounded-[10px] border px-3.5 py-3 transition-colors ${editingKey === o.key ? "border-[rgba(69,228,255,0.5)] bg-[rgba(69,228,255,0.05)]" : "border-[rgba(124,141,176,0.16)]"}`}>
+                <div key={o.key} className={`rounded-[10px] border px-3.5 py-3 transition-colors ${editingKey === o.key ? "border-[rgba(232,138,92,0.5)] bg-[rgba(232,138,92,0.05)]" : "border-[rgba(151,161,139,0.16)]"}`}>
                   <div className="flex items-center justify-between gap-2">
                     <button className="flex items-center gap-2 min-w-0 text-left" onClick={() => setEditingKey(editingKey === o.key ? null : o.key)}>
-                      <Glyph name="obligation" size={14} className="text-[#F2BC68] shrink-0" />
-                      <span className="mono text-[11px] text-[#45E4FF]">{o.key}</span>
-                      <span className="text-[12.5px] text-[#F2F6FF] truncate">{o.title}</span>
+                      <Glyph name="obligation" size={14} className="text-[#DCB264] shrink-0" />
+                      <span className="mono text-[11px] text-[#E88A5C]">{o.key}</span>
+                      <span className="text-[12.5px] text-[#F5F2E8] truncate">{o.title}</span>
                     </button>
-                    <span className="tabular text-[12px] text-[#F2BC68] shrink-0">{formatMinor(toMinor(o.allocation || "0"), "XLM")} XLM</span>
+                    <span className="tabular text-[12px] text-[#DCB264] shrink-0">{formatMinor(toMinor(o.allocation || "0"), "XLM")} XLM</span>
                   </div>
                   {editingKey === o.key && (
-                    <div className="mt-3 flex flex-col gap-2.5 pl-5 border-l border-[rgba(69,228,255,0.2)]">
+                    <div className="mt-3 flex flex-col gap-2.5 pl-5 border-l border-[rgba(232,138,92,0.2)]">
                       <Input value={o.title} onChange={(e) => setObligations((os) => os.map((x) => (x.key === o.key ? { ...x, title: e.target.value } : x)))} />
                       <Textarea rows={2} value={o.description} onChange={(e) => setObligations((os) => os.map((x) => (x.key === o.key ? { ...x, description: e.target.value } : x)))} placeholder="Acceptance conditions…" />
                       <div className="grid grid-cols-2 gap-2">
@@ -166,7 +174,7 @@ export default function StudioPage() {
                                       )
                                     )
                                   }
-                                  className={`mono text-[10px] px-1.5 py-1 rounded border ${on ? "text-[#27D7B0] border-[rgba(39,215,176,0.4)] bg-[rgba(39,215,176,0.08)]" : "text-[#55648A] border-[rgba(124,141,176,0.2)]"}`}
+                                  className={`mono text-[10px] px-1.5 py-1 rounded border ${on ? "text-[#58D9A0] border-[rgba(88,217,160,0.4)] bg-[rgba(88,217,160,0.08)]" : "text-[#6E7A62] border-[rgba(151,161,139,0.2)]"}`}
                                 >
                                   {on ? "✓ " : ""}{x.key}
                                 </button>
@@ -179,9 +187,9 @@ export default function StudioPage() {
                         <div className="flex flex-col gap-1.5">
                           {o.evidence.map((ev, ei) => (
                             <div key={ev.key} className="flex items-center gap-2">
-                              <span className="mono text-[10px] text-[#9B83FF] px-1.5 py-0.5 rounded border border-[rgba(155,131,255,0.3)]">{ev.kind}</span>
-                              <span className="text-[11.5px] text-[#B8C4DE] truncate flex-1">{ev.title}</span>
-                              <button onClick={() => setObligations((os) => os.map((x) => (x.key === o.key ? { ...x, evidence: x.evidence.filter((_, j) => j !== ei) } : x)))} className="text-[#55648A] hover:text-[#FF647C]"><Glyph name="close" size={12} /></button>
+                              <span className="mono text-[10px] text-[#B49BD9] px-1.5 py-0.5 rounded border border-[rgba(180,155,217,0.3)]">{ev.kind}</span>
+                              <span className="text-[11.5px] text-[#C8CCBB] truncate flex-1">{ev.title}</span>
+                              <button onClick={() => setObligations((os) => os.map((x) => (x.key === o.key ? { ...x, evidence: x.evidence.filter((_, j) => j !== ei) } : x)))} className="text-[#6E7A62] hover:text-[#E4656F]"><Glyph name="close" size={12} /></button>
                             </div>
                           ))}
                           <AddEvidenceButton onAdd={(e) => setObligations((os) => os.map((x) => (x.key === o.key ? { ...x, evidence: [...x.evidence, e] } : x)))} />
@@ -204,7 +212,7 @@ export default function StudioPage() {
           <Button size="lg" glyph="agreement" loading={create.isPending} disabled={!form.title || !form.supplierOrgId || !form.total || !totalValid} onClick={() => create.mutate()}>
             Create agreement
           </Button>
-          <p className="text-[11px] text-[#55648A]">
+          <p className="text-[11px] text-[#6E7A62]">
             Created in DRAFT. Submit for acceptance → both parties accept → provision escrow → fund on Stellar testnet.
           </p>
         </div>
@@ -214,12 +222,12 @@ export default function StudioPage() {
             {obligations.length > 0 ? (
               <ObligationGraph obligations={graphNodes} />
             ) : (
-              <p className="text-[12.5px] text-[#55648A] py-10 text-center">Add obligations to build the graph.</p>
+              <p className="text-[12.5px] text-[#6E7A62] py-10 text-center">Add obligations to build the graph.</p>
             )}
             <div className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-              <div className="panel px-3 py-2"><span className="text-[#55648A]">Total allocations</span><p className="tabular text-[#F2BC68]">{formatMinor(toMinor(String(sum)), "XLM")} XLM</p></div>
-              <div className="panel px-3 py-2"><span className="text-[#55648A]">Evidence requirements</span><p className="tabular text-[#9B83FF]">{obligations.reduce((a, o) => a + o.evidence.length, 0)}</p></div>
-              <div className="panel px-3 py-2"><span className="text-[#55648A]">Dependency edges</span><p className="tabular text-[#45E4FF]">{obligations.reduce((a, o) => a + o.dependsOn.length, 0)}</p></div>
+              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Total allocations</span><p className="tabular text-[#DCB264]">{formatMinor(toMinor(String(sum)), "XLM")} XLM</p></div>
+              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Evidence requirements</span><p className="tabular text-[#B49BD9]">{obligations.reduce((a, o) => a + o.evidence.length, 0)}</p></div>
+              <div className="panel px-3 py-2"><span className="text-[#6E7A62]">Dependency edges</span><p className="tabular text-[#E88A5C]">{obligations.reduce((a, o) => a + o.dependsOn.length, 0)}</p></div>
             </div>
           </Panel>
         </div>

@@ -11,6 +11,7 @@ import { PageHeader, Panel, Button, StateChip, Skeleton, EmptyState, Field, Inpu
 import { IntegrationHealthMonitor } from "@/components/widgets2";
 import { Glyph } from "@/components/glyphs";
 import { toast } from "@/components/shell";
+import { CopyButton } from "@/components/bits";
 
 interface NetworkData {
   adapters: { key: string; name: string; adapterKind: string; status: string; latencyMs?: number; detail: string; lastCheckedAt?: string }[];
@@ -32,6 +33,18 @@ export default function NetworkPage() {
     onError: (e) => toast("err", "Probe failed", (e as ApiError).message),
   });
 
+  const revokeCred = useMutation({
+    mutationFn: (id: string) => api.post("/api/v1/network", { action: "revoke_credential", id }),
+    onSuccess: () => { toast("ok", "Credential revoked", "Calls using it now fail with 401 — audit trail records the revocation."); qc.invalidateQueries({ queryKey: ["network"] }); },
+    onError: (e) => toast("err", "Revocation failed", (e as ApiError).message),
+  });
+
+  const testHook = useMutation({
+    mutationFn: (endpointId: string) => api.post("/api/v1/network", { action: "test_webhook", endpointId }),
+    onSuccess: () => { toast("ok", "Test event sent", "Delivery attempts appear under the endpoint within seconds."); qc.invalidateQueries({ queryKey: ["network"] }); },
+    onError: (e) => toast("err", "Test failed", (e as ApiError).message),
+  });
+
   return (
     <div>
       <PageHeader
@@ -50,7 +63,11 @@ export default function NetworkPage() {
 
       {newSecret && (
         <Rise className="mb-4">
-          <OkNote message={`API credential created — store this secret now: ${newSecret}`} />
+          <div className="rounded-[10px] border border-[rgba(98,199,149,0.3)] bg-[rgba(98,199,149,0.06)] px-4 py-3 flex flex-wrap items-center gap-3">
+            <span className="text-[12.5px] text-[#8FDCC0] font-semibold">API credential created — store this secret now:</span>
+            <code className="mono text-[12px] text-[#F5F2E8] break-all">{newSecret}</code>
+            <CopyButton value={newSecret} label="copy secret" />
+          </div>
         </Rise>
       )}
 
@@ -62,14 +79,14 @@ export default function NetworkPage() {
           <Panel title="Adapter registry" glyph="audit" subtitle="Capability declarations — what each adapter does and what it requires">
             <div className="flex flex-col gap-2">
               {network.data?.registry.map((r) => (
-                <div key={r.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] border border-[rgba(124,141,176,0.12)] px-4 py-3">
-                  <span className="text-[13px] text-[#F2F6FF] w-52">{r.name}</span>
-                  <span className="mono text-[10.5px] text-[#55648A]">{r.adapterKind}</span>
-                  <span className={`text-[11px] ${r.configured ? "text-[#35C995]" : "text-[#F3B84F]"}`}>{r.configured ? "configured" : "registered, not configured"}</span>
+                <div key={r.key} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] border border-[rgba(151,161,139,0.12)] px-4 py-3">
+                  <span className="text-[13px] text-[#F5F2E8] w-52">{r.name}</span>
+                  <span className="mono text-[10.5px] text-[#6E7A62]">{r.adapterKind}</span>
+                  <span className={`text-[11px] ${r.configured ? "text-[#62C795]" : "text-[#DFA84E]"}`}>{r.configured ? "configured" : "registered, not configured"}</span>
                   <span className="flex-1" />
                   <span className="flex flex-wrap gap-1.5">
                     {r.capabilities.map((c) => (
-                      <span key={c} className="mono text-[10px] px-1.5 py-0.5 rounded border border-[rgba(124,141,176,0.18)] text-[#B8C4DE]">{c}</span>
+                      <span key={c} className="mono text-[10px] px-1.5 py-0.5 rounded border border-[rgba(151,161,139,0.18)] text-[#C8CCBB]">{c}</span>
                     ))}
                   </span>
                 </div>
@@ -80,12 +97,15 @@ export default function NetworkPage() {
             <div className="flex flex-col gap-2">
               {network.data?.credentials.length === 0 && <EmptyState glyph="lock" title="No credentials" detail="Create a credential to call the PACTERRA API from external systems." />}
               {network.data?.credentials.map((c) => (
-                <div key={c.id} className="flex items-center justify-between rounded-[10px] border border-[rgba(124,141,176,0.14)] px-4 py-3">
+                <div key={c.id} className="flex items-center justify-between rounded-[10px] border border-[rgba(151,161,139,0.14)] px-4 py-3">
                   <div>
-                    <p className="text-[13px] text-[#F2F6FF]">{c.name}</p>
+                    <p className="text-[13px] text-[#F5F2E8]">{c.name}</p>
                     <p className="mt-0.5"><MonoId value={c.prefix} display={16} /></p>
                   </div>
-                  <span className="mono text-[10.5px] text-[#55648A]">{c.scopes}</span>
+                  <div className="flex items-center gap-3">
+                    <span className="mono text-[10.5px] text-[#6E7A62]">{c.scopes}</span>
+                    <Button size="sm" variant="danger" glyph="close" loading={revokeCred.isPending} onClick={() => revokeCred.mutate(c.id)}>Revoke</Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -96,20 +116,23 @@ export default function NetworkPage() {
           <Panel title="Webhooks" glyph="integration" subtitle="HMAC-signed (X-PACTERRA-Signature) · retry ≤5 · dead-letter on exhaustion">
             {network.data?.webhooks.length === 0 && <EmptyState glyph="integration" title="No webhooks" detail="Register an HTTPS endpoint to receive signed domain events." />}
             {network.data?.webhooks.map((w) => (
-              <div key={w.id} className="rounded-[10px] border border-[rgba(124,141,176,0.14)] px-4 py-3 mb-2">
+              <div key={w.id} className="rounded-[10px] border border-[rgba(151,161,139,0.14)] px-4 py-3 mb-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] text-[#B8C4DE] mono truncate flex-1">{w.url.replace(/^https:\/\//, "")}</span>
+                  <span className="text-[12px] text-[#C8CCBB] mono truncate flex-1">{w.url.replace(/^https:\/\//, "")}</span>
                   <StateChip state={w.status} />
                 </div>
-                <p className="text-[10.5px] text-[#55648A] mt-1">{w.events} · failures {w.failureCount}</p>
+                <p className="text-[10.5px] text-[#6E7A62] mt-1">{w.events} · failures {w.failureCount}</p>
                 {w.deliveries.slice(0, 3).map((d) => (
                   <p key={d.id} className="text-[10.5px] mt-0.5 flex items-center gap-1.5">
-                    <span className={d.status === "DELIVERED" ? "text-[#35C995]" : d.status === "FAILED" ? "text-[#FF647C]" : "text-[#F2BC68]"}>
+                    <span className={d.status === "DELIVERED" ? "text-[#62C795]" : d.status === "FAILED" ? "text-[#E4656F]" : "text-[#DCB264]"}>
                       <Glyph name={d.status === "DELIVERED" ? "check" : d.status === "FAILED" ? "warning" : "orbit"} size={11} />
                     </span>
-                    <span className="mono text-[#7C8DB0]">{d.event}</span>
+                    <span className="mono text-[#97A18B]">{d.event}</span>
                   </p>
                 ))}
+                <div className="flex gap-1.5 mt-2">
+                  <Button size="sm" variant="subtle" glyph="pulse" loading={testHook.isPending} onClick={() => testHook.mutate(w.id)}>Send test event</Button>
+                </div>
               </div>
             ))}
             <Button size="sm" variant="ghost" glyph="external" className="mt-1" onClick={() => api.post("/api/v1/webhooks/dispatch").then((r) => toast("ok", `Dispatch tick: ${(r as { delivered: number }).delivered} delivered, ${(r as { failed: number }).failed} failed`))}>
@@ -119,14 +142,14 @@ export default function NetworkPage() {
           <Panel title="Agent payment rails" glyph="crosschain">
             <div className="flex flex-col gap-2.5 text-[12px]">
               <div className="flex items-center justify-between">
-                <span className="text-[#B8C4DE]">x402 — one-off service payments</span>
+                <span className="text-[#C8CCBB]">x402 — one-off service payments</span>
                 <span className="chip chip-muted">declared</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[#B8C4DE]">MPP — metered/streaming</span>
+                <span className="text-[#C8CCBB]">MPP — metered/streaming</span>
                 <span className="chip chip-muted">declared</span>
               </div>
-              <p className="text-[11px] text-[#55648A] leading-relaxed">
+              <p className="text-[11px] text-[#6E7A62] leading-relaxed">
                 Adapters are registered with capability declarations. They activate when connected to a live service; no simulated
                 payment data is presented as real.
               </p>
