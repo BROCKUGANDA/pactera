@@ -1,0 +1,11 @@
+[package]
+name = "pacterra-common"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }

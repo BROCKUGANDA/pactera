@@ -1,0 +1,298 @@
+"use client";
+
+// Commerce — procurement requests, quotations, comparative analysis, award.
+// Buyer and supplier perspectives share one workspace; the server decides
+// perspective from the caller's role (procurement.read / quote.submit).
+
+import React, { useMemo, useState } from "react";
+import Link from "next/link";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "@/lib/api-client";
+import { PageHeader, Panel, Button, Field, Input, Textarea, Select, StateChip, EmptyState, Skeleton, Dialog, Rise, ErrorNote, OkNote } from "@/components/ui";
+import { Glyph } from "@/components/glyphs";
+import { toast } from "@/components/shell";
+import { feedbackTone } from "@/lib/stores";
+import { toMinor, formatMinor } from "@/lib/money";
+
+interface Quote {
+  id: string; supplierOrgId: string; amountMinor: string; currency: string; leadTimeDays: number; terms: string; status: string;
+  supplierOrg?: { name: string };
+}
+interface Request {
+  id: string; reference: string; title: string; description: string; category: string;
+  quantity: number; unit: string; budgetMinor: string; currency: string; status: string;
+  deadlineAt?: string; createdAt: string;
+  quotes: Quote[]; quoted?: boolean; categoryMatch?: boolean;
+}
+interface Comparison {
+  quotes: { id: string; supplierName: string; amountMinor: string; amountDisplay: string; leadTimeDays: number; withinBudget: boolean; score: number; status: string; terms: string }[];
+  budgetDisplay: string; methodology: string;
+}
+
+export default function CommercePage() {
+  const qc = useQueryClient();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [compareId, setCompareId] = useState<string | null>(null);
+  const [quoteFor, setQuoteFor] = useState<Request | null>(null);
+  const [detail, setDetail] = useState<Request | null>(null);
+
+  const requests = useQuery<{ requests: Request[]; perspective: string }>({ queryKey: ["procurement"], queryFn: () => api.get("/api/v1/procurement") });
+  const comparison = useQuery<Comparison>({
+    queryKey: ["compare", compareId],
+    queryFn: () => api.get(`/api/v1/procurement/compare/${compareId}`),
+    enabled: !!compareId,
+  });
+
+  const award = useMutation({
+    mutationFn: (quoteId: string) => api.post("/api/v1/procurement", { action: "award", quoteId }),
+    onSuccess: (r) => {
+      feedbackTone("confirm");
+      toast("ok", `Purchase order ${(r as { reference: string }).reference} issued`, "The award is recorded. Generate the agreement next — commerce flows into settlement.");
+      setCompareId(null);
+      qc.invalidateQueries({ queryKey: ["procurement"] });
+    },
+    onError: (e) => toast("err", "Award failed", (e as Error).message),
+  });
+
+  const isBuyer = requests.data?.perspective !== "SUPPLIER";
+
+  return (
+    <div>
+      <PageHeader
+        glyph="procurement"
+        breadcrumb="Commerce"
+        title="Procurement"
+        subtitle={isBuyer ? "Create requests, collect quotations, compare proposals with disclosed methodology, award" : "Discover open requests and submit competitive quotations"}
+        actions={
+          isBuyer && (
+            <Button glyph="plus" onClick={() => setCreateOpen(true)}>New procurement request</Button>
+          )
+        }
+      />
+
+      {requests.isLoading && <Skeleton h={180} />}
+      {requests.data?.requests.length === 0 && (
+        <EmptyState
+          glyph="procurement"
+          title={isBuyer ? "No procurement requests yet" : "No open requests right now"}
+          detail={isBuyer ? "Describe what you need — PACTERRA turns intent into a structured, settleable workflow." : "When buyers publish requests they appear here with full specifications."}
+          action={isBuyer && <Button glyph="plus" onClick={() => setCreateOpen(true)}>Create the first request</Button>}
+        />
+      )}
+
+      <div className="flex flex-col gap-4">
+        {requests.data?.requests.map((r, i) => (
+          <Rise key={r.id} i={i}>
+            <div className="panel px-5 py-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-3">
+                    <span className="mono text-[10.5px] tracking-[0.14em] text-[#55648A]">{r.reference}</span>
+                    <StateChip state={r.status} />
+                  </div>
+                  <h3 className="font-display text-[15.5px] font-semibold text-[#F2F6FF] mt-1.5">{r.title}</h3>
+                  <p className="text-[12.5px] text-[#7C8DB0] mt-1 line-clamp-2 max-w-2xl">{r.description || "No description provided."}</p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="font-display text-[17px] font-semibold text-[#F2BC68] tabular">{formatMinor(r.budgetMinor, r.currency)} <span className="text-[11px] text-[#7C8DB0]">{r.currency}</span></p>
+                  <p className="text-[11.5px] text-[#55648A]">{r.quantity} {r.unit} · {r.category}</p>
+                  <div className="flex gap-2 mt-2.5 justify-end">
+                    {isBuyer ? (
+                      <>
+                        <Button size="sm" variant="ghost" glyph="intelligence" onClick={() => setDetail(r)}>Details</Button>
+                        <Button size="sm" glyph="quote" onClick={() => setCompareId(r.id)} disabled={r.quotes.length === 0}>
+                          Compare ({r.quotes.length})
+                        </Button>
+                      </>
+                    ) : (
+                      <Button size="sm" glyph="quote" onClick={() => setQuoteFor(r)} variant={r.quoted ? "ghost" : "primary"}>
+                        {r.quoted ? "Revise quotation" : "Submit quotation"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {r.quotes.length > 0 && (
+                <div className="mt-3 pt-3 border-t border-[rgba(124,141,176,0.1)] flex flex-wrap gap-2">
+                  {r.quotes.map((q) => (
+                    <span key={q.id} className="mono text-[10.5px] px-2 py-1 rounded-md border border-[rgba(124,141,176,0.18)] text-[#B8C4DE]">
+                      {q.supplierOrg?.name ?? "supplier"} · {formatMinor(q.amountMinor, q.currency)} {q.currency} · {q.leadTimeDays}d
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Rise>
+        ))}
+      </div>
+
+      <CreateRequestDialog open={createOpen} onClose={() => setCreateOpen(false)} />
+      <QuoteDialog request={quoteFor} onClose={() => setQuoteFor(null)} />
+      <ComparisonDialog
+        comparison={comparison.data}
+        requestId={compareId}
+        loading={comparison.isLoading}
+        onClose={() => setCompareId(null)}
+        onAward={(q) => award.mutate(q)}
+        awarding={award.isPending}
+        error={award.error ? (award.error as Error).message : undefined}
+      />
+      <RequestDetailDialog request={detail} onClose={() => setDetail(null)} />
+    </div>
+  );
+}
+
+function CreateRequestDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({ title: "", description: "", category: "Solar equipment", quantity: "1", unit: "units", budget: "", deadline: "" });
+  const [error, setError] = useState<string | null>(null);
+  const create = useMutation({
+    mutationFn: () =>
+      api.post("/api/v1/procurement", {
+        action: "create_request",
+        title: form.title,
+        description: form.description,
+        category: form.category,
+        quantity: Number(form.quantity) || 1,
+        unit: form.unit,
+        budgetMinor: toMinor(form.budget || "0", "XLM"),
+        currency: "XLM",
+        deadlineAt: form.deadline ? new Date(form.deadline).toISOString() : null,
+      }),
+    onSuccess: () => {
+      feedbackTone("confirm");
+      toast("ok", "Procurement request opened", "Suppliers can now discover and quote this request.");
+      qc.invalidateQueries({ queryKey: ["procurement"] });
+      onClose();
+    },
+    onError: (e) => setError((e as ApiError).message),
+  });
+  return (
+    <Dialog open={open} onOpenChange={onClose} title="New procurement request" description="Intent-to-settlement: this request can flow into quotations, an award and a funded agreement." wide>
+      <div className="flex flex-col gap-3.5">
+        <Field label="Title"><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Supply and delivery of 40 hybrid solar inverters" /></Field>
+        <Field label="Specification" hint="Describe quality, standards, delivery destination, inspection expectations.">
+          <Textarea rows={4} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        </Field>
+        <div className="grid grid-cols-4 gap-3">
+          <Field label="Category"><Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} options={[
+            { value: "Solar equipment", label: "Solar equipment" }, { value: "Electrical infrastructure", label: "Electrical" },
+            { value: "Industrial supplies", label: "Industrial" }, { value: "Professional services", label: "Services" }]} /></Field>
+          <Field label="Quantity"><Input type="number" min={1} value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} /></Field>
+          <Field label="Unit"><Input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></Field>
+          <Field label="Budget (XLM)"><Input type="number" step="0.0000001" min={0} value={form.budget} onChange={(e) => setForm({ ...form, budget: e.target.value })} placeholder="4800" /></Field>
+        </div>
+        <Field label="Quote deadline (optional)"><Input type="date" value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} /></Field>
+        {error && <ErrorNote message="Could not create request" detail={error} />}
+        <div className="flex justify-end gap-2 mt-1">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button glyph="procurement" loading={create.isPending} onClick={() => create.mutate()} disabled={!form.title || !form.budget}>Open request</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function QuoteDialog({ request, onClose }: { request: Request | null; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({ amount: "", leadTimeDays: "30", terms: "" });
+  const [error, setError] = useState<string | null>(null);
+  const submit = useMutation({
+    mutationFn: () =>
+      api.post("/api/v1/procurement", {
+        action: "submit_quote",
+        requestId: request!.id,
+        amountMinor: toMinor(form.amount || "0", "XLM"),
+        currency: "XLM",
+        leadTimeDays: Number(form.leadTimeDays) || 30,
+        terms: form.terms,
+        validUntil: null,
+      }),
+    onSuccess: () => {
+      feedbackTone("confirm");
+      toast("ok", "Quotation submitted", "The buyer sees your price and lead time in comparative analysis.");
+      qc.invalidateQueries({ queryKey: ["procurement"] });
+      onClose();
+    },
+    onError: (e) => setError((e as ApiError).message),
+  });
+  if (!request) return null;
+  return (
+    <Dialog open={!!request} onOpenChange={onClose} title={`Quotation — ${request.reference}`} description={request.title}>
+      <div className="flex flex-col gap-3.5">
+        <div className="text-[12px] text-[#7C8DB0] flex gap-6">
+          <span>Budget <span className="text-[#F2BC68] tabular">{formatMinor(request.budgetMinor, request.currency)} {request.currency}</span></span>
+          <span>Quantity <span className="text-[#B8C4DE]">{request.quantity} {request.unit}</span></span>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Your price (XLM)"><Input type="number" step="0.0000001" min={0} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
+          <Field label="Lead time (days)"><Input type="number" min={1} value={form.leadTimeDays} onChange={(e) => setForm({ ...form, leadTimeDays: e.target.value })} /></Field>
+        </div>
+        <Field label="Terms"><Textarea value={form.terms} onChange={(e) => setForm({ ...form, terms: e.target.value })} placeholder="FOB Mombasa, 30% advance, 12-month warranty…" /></Field>
+        {error && <ErrorNote message="Could not submit quotation" detail={error} />}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button glyph="quote" loading={submit.isPending} disabled={!form.amount} onClick={() => submit.mutate()}>Submit quotation</Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function ComparisonDialog({
+  comparison, requestId, loading, onClose, onAward, awarding, error,
+}: {
+  comparison?: Comparison; requestId: string | null; loading: boolean;
+  onClose: () => void; onAward: (quoteId: string) => void; awarding: boolean; error?: string;
+}) {
+  if (!requestId) return null;
+  return (
+    <Dialog open onOpenChange={onClose} title="Comparative analysis" description="Scores are advisory. The buying organization makes the award decision." wide>
+      {loading ? <Skeleton h={200} /> : comparison && (
+        <div className="flex flex-col gap-3">
+          <table className="data-table rounded-[12px] overflow-hidden border border-[rgba(124,141,176,0.12)]">
+            <thead><tr><th>Supplier</th><th>Price</th><th>Lead</th><th>Within budget</th><th>Score</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              {comparison.quotes.map((q) => (
+                <tr key={q.id}>
+                  <td className="text-[#F2F6FF]">{q.supplierName}</td>
+                  <td className="tabular">{q.amountDisplay}</td>
+                  <td className="tabular">{q.leadTimeDays} d</td>
+                  <td><span className={q.withinBudget ? "text-[#35C995]" : "text-[#FF647C]"}>{q.withinBudget ? "yes" : "no"}</span></td>
+                  <td><span className="tabular text-[#45E4FF]">{q.score}</span></td>
+                  <td><StateChip state={q.status} /></td>
+                  <td>
+                    <Button size="sm" variant="gold" glyph="check" loading={awarding} onClick={() => onAward(q.id)} disabled={q.status === "ACCEPTED"}>
+                      Award
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="text-[11px] text-[#55648A] leading-relaxed border-t border-[rgba(124,141,176,0.1)] pt-2.5">
+            {comparison.methodology}
+          </p>
+          {error && <ErrorNote message="Award failed" detail={error} />}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function RequestDetailDialog({ request, onClose }: { request: Request | null; onClose: () => void }) {
+  if (!request) return null;
+  return (
+    <Dialog open onOpenChange={onClose} title={request.title} description={`${request.reference} · ${request.category}`} wide>
+      <div className="flex flex-col gap-3 text-[13px] text-[#B8C4DE]">
+        <p className="whitespace-pre-wrap">{request.description || "No specification recorded."}</p>
+        <div className="grid grid-cols-3 gap-3 mt-1">
+          <div className="panel px-3 py-2.5"><p className="text-[10.5px] uppercase tracking-wider text-[#55648A]">Budget</p><p className="tabular text-[#F2BC68]">{formatMinor(request.budgetMinor, request.currency)} {request.currency}</p></div>
+          <div className="panel px-3 py-2.5"><p className="text-[10.5px] uppercase tracking-wider text-[#55648A]">Quantity</p><p className="tabular">{request.quantity} {request.unit}</p></div>
+          <div className="panel px-3 py-2.5"><p className="text-[10.5px] uppercase tracking-wider text-[#55648A]">Quotes</p><p className="tabular">{request.quotes.length}</p></div>
+        </div>
+        <OkNote message="Award a quotation to issue a purchase order, then generate the agreement in Agreement Studio." />
+      </div>
+    </Dialog>
+  );
+}

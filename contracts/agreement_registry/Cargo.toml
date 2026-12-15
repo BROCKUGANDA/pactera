@@ -1,0 +1,16 @@
+[package]
+name = "pacterra-agreement-registry"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+pacterra-common = { path = "../common" }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"

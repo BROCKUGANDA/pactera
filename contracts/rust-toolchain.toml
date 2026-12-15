@@ -1,0 +1,5 @@
+# PACTERRA contracts build against the Stellar testnet baseline:
+# Rust stable + the wasm target documented for the current Soroban SDK.
+[toolchain]
+channel = "stable"
+targets = ["wasm32-unknown-unknown"]

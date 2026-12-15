@@ -1,0 +1,631 @@
+// PACTERRA — transactional database schema.
+// Development provider: SQLite (sandbox). Production provider: PostgreSQL —
+// every model, index and relation is Postgres-compatible; switching providers
+// only requires changing datasource provider + DATABASE_URL.
+//
+// Amounts: stored as decimal digit strings in MINOR UNITS (stroops for XLM,
+// 1 XLM = 10_000_000 stroops). Never floating point. Domain layer parses via BigInt.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────── Identity & Organizations ───────────────────────────────
+
+model User {
+  id            String       @id @default(cuid())
+  email         String       @unique
+  passwordHash  String
+  name          String
+  avatarHue     Int          @default(200)
+  createdAt     DateTime     @default(now())
+  memberships   Membership[]
+  sessions      Session[]
+  evidences     Evidence[]   @relation("EvidenceIssuer")
+  verifications Evidence[]   @relation("EvidenceVerifier")
+}
+
+model Organization {
+  id                   String            @id @default(cuid())
+  name                 String
+  slug                 String            @unique
+  kind                 String // BUYER | SUPPLIER | VERIFIER | PLATFORM
+  country              String            @default("")
+  publicKey            String            @default("") // Stellar account id (G...) of the org treasury when provisioned
+  createdAt            DateTime          @default(now())
+  members              Membership[]
+  suppliers            SupplierProfile?
+  catalog              CatalogItem[]
+  treasuryAccounts     TreasuryAccount[]
+  apiCredentials       ApiCredential[]
+  webhookEndpoints     WebhookEndpoint[]
+  integrations         Integration[]
+  agreementsAsBuyer    Agreement[]       @relation("AgreementBuyer")
+  agreementsAsSupplier Agreement[]       @relation("AgreementSupplier")
+  agreementsAsVerifier Agreement[]       @relation("AgreementVerifier")
+  quotesSubmitted      Quote[]
+}
+
+model Membership {
+  id        String       @id @default(cuid())
+  userId    String
+  orgId     String
+  role      String // OWNER | ADMIN | BUYER | SUPPLIER | VERIFIER | AGENT | DEVELOPER
+  status    String       @default("ACTIVE") // ACTIVE | INVITED | SUSPENDED
+  title     String       @default("")
+  user      User         @relation(fields: [userId], references: [id])
+  org       Organization @relation(fields: [orgId], references: [id])
+  approvals Approval[]
+
+  @@unique([userId, orgId])
+  @@index([orgId])
+}
+
+model Session {
+  id          String   @id @default(cuid())
+  userId      String
+  tokenHash   String   @unique // sha256 of the opaque cookie token; raw token never stored
+  activeOrgId String   @default("")
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+// ─────────────────────────────── Commerce ───────────────────────────────
+
+model SupplierProfile {
+  id           String       @id @default(cuid())
+  orgId        String       @unique
+  summary      String       @default("")
+  categories   String       @default("[]") // json string[]
+  countries    String       @default("[]")
+  leadTimeDays Int          @default(30)
+  capacityNote String       @default("")
+  reliability  Int          @default(0) // 0..100, computed from delivery history, methodology disclosed in Intelligence
+  verified     Boolean      @default(false)
+  org          Organization @relation(fields: [orgId], references: [id])
+}
+
+model CatalogItem {
+  id             String       @id @default(cuid())
+  supplierOrgId  String
+  sku            String
+  name           String
+  description    String       @default("")
+  unitPriceMinor String // minor units
+  currency       String       @default("XLM")
+  leadTimeDays   Int          @default(30)
+  active         Boolean      @default(true)
+  org            Organization @relation(fields: [supplierOrgId], references: [id])
+
+  @@index([supplierOrgId])
+}
+
+model ProcurementRequest {
+  id             String          @id @default(cuid())
+  orgId          String
+  reference      String          @unique
+  title          String
+  description    String          @default("")
+  category       String
+  quantity       Int             @default(1)
+  unit           String          @default("units")
+  budgetMinor    String
+  currency       String          @default("XLM")
+  status         String          @default("DRAFT") // DRAFT | OPEN | EVALUATION | AWARDED | CANCELLED
+  deadlineAt     DateTime?
+  createdById    String
+  createdAt      DateTime        @default(now())
+  quotes         Quote[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([orgId])
+}
+
+model Quote {
+  id            String             @id @default(cuid())
+  requestId     String
+  supplierOrgId String
+  amountMinor   String
+  currency      String             @default("XLM")
+  leadTimeDays  Int
+  terms         String             @default("")
+  validUntil    DateTime?
+  status        String             @default("SUBMITTED") // SUBMITTED | SHORTLISTED | REJECTED | ACCEPTED
+  createdAt     DateTime           @default(now())
+  request       ProcurementRequest @relation(fields: [requestId], references: [id])
+  supplierOrg   Organization       @relation(fields: [supplierOrgId], references: [id])
+
+  @@index([requestId])
+}
+
+model PurchaseOrder {
+  id            String             @id @default(cuid())
+  orgId         String
+  reference     String             @unique
+  requestId     String
+  quoteId       String
+  buyerOrgId    String
+  supplierOrgId String
+  totalMinor    String
+  currency      String             @default("XLM")
+  status        String             @default("ISSUED") // ISSUED | ACKNOWLEDGED | AGREED | CANCELLED
+  createdAt     DateTime           @default(now())
+  request       ProcurementRequest @relation(fields: [requestId], references: [id])
+
+  @@index([orgId])
+}
+
+// ─────────────────────────────── Agreements ───────────────────────────────
+
+model Agreement {
+  id                 String               @id @default(cuid())
+  orgId              String // workspace that owns/administers the agreement
+  reference          String               @unique
+  title              String
+  description        String               @default("")
+  buyerOrgId         String
+  supplierOrgId      String
+  verifierOrgId      String?
+  templateKey        String               @default("")
+  revision           Int                  @default(1)
+  totalMinor         String
+  currency           String               @default("XLM")
+  assetCode          String               @default("XLM")
+  status             String               @default("DRAFT") // DRAFT | PENDING_ACCEPTANCE | ACTIVE | FUNDED | SETTLING | COMPLETED | EXPIRED | CANCELLED
+  statusReason       String               @default("")
+  executor           String               @default("native-escrow") // native-escrow | soroban
+  acceptedBuyerAt    DateTime?
+  acceptedSupplierAt DateTime?
+  expiryAt           DateTime?
+  createdById        String
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  obligations        Obligation[]
+  revisions          AgreementRevision[]
+  disputes           Dispute[]
+  escrow             EscrowAccount?
+  instructions       PaymentInstruction[]
+
+  buyerOrg    Organization  @relation("AgreementBuyer", fields: [buyerOrgId], references: [id])
+  supplierOrg Organization  @relation("AgreementSupplier", fields: [supplierOrgId], references: [id])
+  verifierOrg Organization? @relation("AgreementVerifier", fields: [verifierOrgId], references: [id])
+
+  @@index([orgId])
+}
+
+model AgreementRevision {
+  id          String    @id @default(cuid())
+  agreementId String
+  revision    Int
+  snapshot    String // json canonical snapshot
+  changeNote  String    @default("")
+  createdById String
+  createdAt   DateTime  @default(now())
+  agreement   Agreement @relation(fields: [agreementId], references: [id])
+
+  @@index([agreementId])
+}
+
+model Obligation {
+  id                   String               @id @default(cuid())
+  agreementId          String
+  key                  String // stable key within agreement, e.g. M1, M2
+  ordinal              Int
+  title                String
+  description          String               @default("")
+  kind                 String               @default("PAYMENT_MILESTONE") // PAYMENT_MILESTONE | DELIVERY | SERVICE | ACCEPTANCE
+  allocationMinor      String // amount released when this obligation settles
+  dependsOn            String               @default("[]") // json string[] of obligation keys
+  evidenceReq          String               @default("[]") // json EvidenceRequirement[]
+  status               String               @default("PENDING") // see state machines: PENDING | BLOCKED | READY | IN_PROGRESS | EVIDENCE_SUBMITTED | IN_REVIEW | VERIFIED | AUTHORIZED | RELEASED | DISPUTED | ON_HOLD | CANCELLED
+  statusReason         String               @default("")
+  dueAt                DateTime?
+  acceptanceWindowDays Int                  @default(7)
+  releasedMinor        String               @default("0")
+  createdAt            DateTime             @default(now())
+  bundles              ProofBundle[]
+  instructions         PaymentInstruction[]
+  agreement            Agreement            @relation(fields: [agreementId], references: [id])
+  evidences            Evidence[]
+
+  @@index([agreementId])
+}
+
+model Dispute {
+  id            String    @id @default(cuid())
+  agreementId   String
+  obligationId  String
+  openedByOrgId String
+  reason        String
+  detail        String    @default("")
+  status        String    @default("OPEN") // OPEN | UNDER_REVIEW | RESOLVED_RELEASE | RESOLVED_REFUND | RESOLVED_PARTIAL | WITHDRAWN
+  resolution    String    @default("")
+  reviewerId    String    @default("")
+  openedAt      DateTime  @default(now())
+  resolvedAt    DateTime?
+  agreement     Agreement @relation(fields: [agreementId], references: [id])
+
+  @@index([agreementId])
+}
+
+// ─────────────────────────────── Proof Network ───────────────────────────────
+
+model ProofBundle {
+  id           String     @id @default(cuid())
+  obligationId String
+  name         String
+  status       String     @default("DRAFT") // DRAFT | SUBMITTED | COMPLETE | INCOMPLETE | CHALLENGED | CORRECTED
+  completeness Int        @default(0) // 0..100 computed against evidence requirements
+  submittedAt  DateTime?
+  createdAt    DateTime   @default(now())
+  evidences    Evidence[]
+  obligation   Obligation @relation(fields: [obligationId], references: [id])
+
+  @@index([obligationId])
+}
+
+model Evidence {
+  id             String       @id @default(cuid())
+  bundleId       String?
+  obligationId   String
+  kind           String // ATTESTATION | DOCUMENT | INSPECTION | SERIALS | DECLARATION | ACCEPTANCE
+  title          String
+  content        String       @default("")
+  contentHash    String // sha256 over canonical content — integrity anchor
+  signature      String       @default("") // ed25519 signature over contentHash by issuer key when available
+  issuerOrgId    String
+  issuerUserId   String?
+  issuer         User?        @relation("EvidenceIssuer", fields: [issuerUserId], references: [id])
+  verifiedById   String?
+  verifier       User?        @relation("EvidenceVerifier", fields: [verifiedById], references: [id])
+  status         String       @default("SUBMITTED") // SUBMITTED | VERIFIED | CHALLENGED | REJECTED | CORRECTED
+  statusReason   String       @default("")
+  requirementKey String       @default("")
+  supersedesId   String       @default("")
+  submittedAt    DateTime     @default(now())
+  decidedAt      DateTime?
+  bundle         ProofBundle? @relation(fields: [bundleId], references: [id])
+  obligation     Obligation   @relation(fields: [obligationId], references: [id])
+
+  @@index([bundleId])
+  @@index([obligationId])
+}
+
+model Challenge {
+  id            String    @id @default(cuid())
+  bundleId      String?
+  evidenceId    String?
+  openedByOrgId String
+  reason        String
+  status        String    @default("OPEN") // OPEN | UPHELD | WITHDRAWN
+  resolution    String    @default("")
+  openedAt      DateTime  @default(now())
+  resolvedAt    DateTime?
+
+  @@index([bundleId])
+  @@index([evidenceId])
+}
+
+// ─────────────────────────────── Settlement ───────────────────────────────
+
+model EscrowAccount {
+  id            String    @id @default(cuid())
+  agreementId   String    @unique
+  address       String    @unique // Stellar escrow account (G...)
+  assetCode     String    @default("XLM")
+  keyRef        String    @default("") // DevVault reference — TESTNET ONLY, never a production pattern
+  status        String    @default("PENDING") // PENDING | FUNDING | FUNDED | PARTIALLY_RELEASED | RELEASED | REFUNDED | FROZEN
+  fundedMinor   String    @default("0")
+  releasedMinor String    @default("0")
+  refundedMinor String    @default("0")
+  executor      String    @default("native-escrow")
+  contractId    String    @default("") // soroban contract when executor=soroban
+  createdAt     DateTime  @default(now())
+  agreement     Agreement @relation(fields: [agreementId], references: [id])
+}
+
+model PaymentInstruction {
+  id              String             @id @default(cuid())
+  orgId           String
+  agreementId     String
+  obligationId    String?
+  direction       String // FUND | RELEASE | REFUND | FEE
+  amountMinor     String
+  assetCode       String             @default("XLM")
+  destination     String             @default("")
+  status          String             @default("CREATED") // CREATED | AUTHORIZED | SUBMITTED | PENDING | CONFIRMED | FAILED | CANCELLED
+  statusReason    String             @default("")
+  idempotencyKey  String             @unique
+  authorizationId String             @default("")
+  txHash          String             @default("")
+  ledger          Int?
+  attempts        Int                @default(0)
+  submittedAt     DateTime?
+  confirmedAt     DateTime?
+  createdAt       DateTime           @default(now())
+  agreement       Agreement          @relation(fields: [agreementId], references: [id])
+  obligation      Obligation?        @relation(fields: [obligationId], references: [id])
+  receipt         SettlementReceipt?
+
+  @@index([orgId])
+  @@index([agreementId])
+}
+
+model SettlementReceipt {
+  id            String             @id @default(cuid())
+  instructionId String             @unique
+  txHash        String
+  ledger        Int
+  amountMinor   String
+  assetCode     String
+  fromAddress   String
+  toAddress     String
+  memo          String             @default("")
+  feeMinor      String             @default("10000")
+  issuedAt      DateTime           @default(now())
+  instruction   PaymentInstruction @relation(fields: [instructionId], references: [id])
+}
+
+model ReconciliationEntry {
+  id            String   @id @default(cuid())
+  orgId         String
+  txHash        String
+  agreementId   String   @default("")
+  instructionId String   @default("")
+  source        String   @default("HORIZON")
+  direction     String   @default("") // FUND | RELEASE | REFUND | OTHER
+  amountMinor   String   @default("0")
+  assetCode     String   @default("XLM")
+  status        String   @default("UNMATCHED") // MATCHED | UNMATCHED | MISSING_ONCHAIN | EXTRA_ONCHAIN
+  note          String   @default("")
+  observedAt    DateTime @default(now())
+
+  @@index([orgId])
+  @@index([txHash])
+}
+
+// ─────────────────────────────── Authorization & Policy ───────────────────────────────
+
+model Approval {
+  id           String      @id @default(cuid())
+  orgId        String
+  kind         String // AGREEMENT_ACCEPT | FUNDING | RELEASE | REFUND | CANCELLATION | AGENT_POLICY
+  objectRef    String // agreement/instruction/agent policy id
+  summary      String      @default("")
+  requiredRole String      @default("ADMIN")
+  status       String      @default("PENDING") // PENDING | APPROVED | REJECTED
+  decidedById  String?
+  decidedAt    DateTime?
+  createdAt    DateTime    @default(now())
+  decidedBy    Membership? @relation(fields: [decidedById], references: [id])
+
+  @@index([orgId])
+  @@index([objectRef])
+}
+
+model OrgPolicy {
+  id        String   @id @default(cuid())
+  orgId     String
+  name      String
+  kind      String // SETTLEMENT_LIMIT | APPROVAL_CHAIN | AGENT_CONSTRAINT | ASSET_ALLOWLIST
+  rules     String // json
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@index([orgId])
+}
+
+// ─────────────────────────────── AgentOS ───────────────────────────────
+
+model Agent {
+  id          String           @id @default(cuid())
+  orgId       String
+  name        String
+  kind        String // PROCUREMENT | NEGOTIATION | AGREEMENT | TREASURY | SETTLEMENT | VERIFICATION | RISK | COMPLIANCE | RECONCILIATION | NETWORK
+  status      String           @default("ACTIVE") // ACTIVE | SUSPENDED | REVOKED
+  publicKey   String           @default("")
+  identityRef String           @default("")
+  note        String           @default("")
+  createdById String
+  createdAt   DateTime         @default(now())
+  revokedAt   DateTime?
+  policy      AgentPolicy?
+  executions  AgentExecution[]
+  spend       AgentSpend[]
+
+  @@index([orgId])
+}
+
+model AgentPolicy {
+  id                     String    @id @default(cuid())
+  agentId                String    @unique
+  version                Int       @default(1)
+  maxTxAmountMinor       String
+  dailyBudgetMinor       String
+  monthlyBudgetMinor     String
+  approvedAssets         String    @default("[\"XLM\"]") // json string[]
+  approvedRecipients     String    @default("[]") // json string[] of stellar addresses
+  permittedOperations    String    @default("[]") // json string[] e.g. ["rfq.create","quote.evaluate","agreement.draft"]
+  approvalThresholdMinor String // above this requires human approval
+  requiresHumanApproval  Boolean   @default(true)
+  expiresAt              DateTime?
+  revokedAt              DateTime?
+  agent                  Agent     @relation(fields: [agentId], references: [id])
+}
+
+model AgentSpend {
+  id         String @id @default(cuid())
+  agentId    String
+  periodKind String // DAY | MONTH
+  periodKey  String // 2026-12-15 | 2026-12
+  spentMinor String @default("0")
+  txCount    Int    @default(0)
+  agent      Agent  @relation(fields: [agentId], references: [id])
+
+  @@unique([agentId, periodKind, periodKey])
+  @@index([agentId])
+}
+
+model AgentExecution {
+  id             String   @id @default(cuid())
+  agentId        String
+  tool           String
+  input          String   @default("{}") // json
+  output         String   @default("{}") // json
+  status         String   @default("OK") // OK | BLOCKED_BY_POLICY | FAILED | REQUIRES_APPROVAL
+  policyDecision String   @default("{}") // json decision record
+  approvalId     String   @default("")
+  txHash         String   @default("")
+  correlationId  String   @default("")
+  createdAt      DateTime @default(now())
+  agent          Agent    @relation(fields: [agentId], references: [id])
+
+  @@index([agentId])
+}
+
+// ─────────────────────────────── Treasury ───────────────────────────────
+
+model TreasuryAccount {
+  id                  String       @id @default(cuid())
+  orgId               String
+  address             String
+  label               String
+  assetCode           String       @default("XLM")
+  kind                String       @default("OPERATIONS") // OPERATIONS | ESCROW | RESERVE
+  isPlatformCustodial Boolean      @default(false)
+  keyRef              String       @default("") // DevVault ref (testnet only)
+  createdAt           DateTime     @default(now())
+  org                 Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId])
+}
+
+model ScheduledPayment {
+  id          String   @id @default(cuid())
+  orgId       String
+  agreementId String   @default("")
+  label       String
+  amountMinor String
+  assetCode   String   @default("XLM")
+  dueAt       DateTime
+  status      String   @default("SCHEDULED") // SCHEDULED | PAID | CANCELLED
+  createdAt   DateTime @default(now())
+
+  @@index([orgId])
+}
+
+// ─────────────────────────────── Network / Integrations ───────────────────────────────
+
+model ApiCredential {
+  id         String       @id @default(cuid())
+  orgId      String
+  name       String
+  prefix     String       @unique // pt_live_ab12… display prefix; full secret only shown once, stored hashed
+  tokenHash  String
+  scopes     String       @default("[\"read\"]") // json string[]
+  createdAt  DateTime     @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  org        Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId])
+}
+
+model WebhookEndpoint {
+  id           String            @id @default(cuid())
+  orgId        String
+  url          String
+  secretRef    String            @default("")
+  events       String            @default("[\"*\"]") // json string[]
+  status       String            @default("ACTIVE") // ACTIVE | PAUSED | FAILING
+  failureCount Int               @default(0)
+  createdAt    DateTime          @default(now())
+  org          Organization      @relation(fields: [orgId], references: [id])
+  deliveries   WebhookDelivery[]
+
+  @@index([orgId])
+}
+
+model WebhookDelivery {
+  id            String          @id @default(cuid())
+  endpointId    String
+  event         String
+  payload       String
+  status        String          @default("PENDING") // PENDING | DELIVERED | FAILED
+  attempts      Int             @default(0)
+  responseCode  Int?
+  lastAttemptAt DateTime?
+  createdAt     DateTime        @default(now())
+  endpoint      WebhookEndpoint @relation(fields: [endpointId], references: [id])
+
+  @@index([endpointId])
+}
+
+model Integration {
+  id             String        @id @default(cuid())
+  orgId          String?
+  key            String        @unique // STELLAR_HORIZON | STELLAR_SOROBAN | FRIENDBOT | X402 | MPP | ORACLE | ERP | NOTIFICATIONS
+  name           String
+  adapterKind    String
+  status         String        @default("UNKNOWN") // HEALTHY | DEGRADED | DOWN | UNKNOWN
+  latencyMs      Int?
+  detail         String        @default("")
+  lastCheckedAt  DateTime?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  organizationId String?
+
+  @@index([orgId])
+}
+
+// ─────────────────────────────── Platform: events, audit, dev vault ───────────────────────────────
+
+model DomainEvent {
+  id            String    @id @default(cuid())
+  topic         String
+  orgId         String    @default("")
+  aggregateType String
+  aggregateId   String
+  payload       String    @default("{}")
+  correlationId String    @default("")
+  schemaVersion Int       @default(1)
+  createdAt     DateTime  @default(now())
+  publishedAt   DateTime?
+
+  @@index([topic])
+  @@index([aggregateId])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  seq          Int      @unique // assigned by the audit service (hash-chain position)
+  orgId        String?
+  actorType    String // USER | AGENT | SYSTEM
+  actorId      String   @default("")
+  action       String
+  resourceType String
+  resourceId   String   @default("")
+  before       String   @default("{}")
+  after        String   @default("{}")
+  ip           String   @default("")
+  prevHash     String   @default("")
+  hash         String   @default("")
+  createdAt    DateTime @default(now())
+
+  @@index([orgId])
+}
+
+model DevVault {
+  id        String   @id @default(cuid())
+  ref       String   @unique
+  encrypted String // AES-256-GCM encrypted testnet secret; DEV ONLY, never for production funds
+  note      String   @default("")
+  createdAt DateTime @default(now())
+}

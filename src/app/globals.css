@@ -1,0 +1,309 @@
+@import "tailwindcss";
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   THE ORBITAL ATLAS — PACTERRA design system
+   A visual language inspired by orbital mechanics, precision instruments,
+   deep-space navigation and architectural glass.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@theme {
+  /* ── Foundation palette ── */
+  --color-void: #080B16;
+  --color-obsidian: #10172A;
+  --color-deep-orbit: #17233B;
+  --color-graphite: #26344B;
+  --color-graphite-soft: #33415C;
+
+  /* ── Signature ── */
+  --color-ion: #45E4FF;
+  --color-plasma: #27D7B0;
+  --color-solar: #F2BC68;
+  --color-nebula: #9B83FF;
+
+  /* ── Semantic ── */
+  --color-success: #35C995;
+  --color-warning: #F3B84F;
+  --color-danger: #FF647C;
+  --color-info: #68A9FF;
+
+  /* ── Surface elevations (dark) ── */
+  --color-surface-0: #080B16;
+  --color-surface-1: #0C1220;
+  --color-surface-2: #10172A;
+  --color-surface-3: #17233B;
+  --color-surface-4: #1D2C49;
+
+  /* ── Text ── */
+  --color-ink-hi: #F2F6FF;
+  --color-ink-med: #B8C4DE;
+  --color-ink-lo: #7C8DB0;
+  --color-ink-faint: #55648A;
+
+  /* ── Fonts ── */
+  --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, "SFMono-Regular", monospace;
+
+  /* ── Motion tokens ── */
+  --ease-orbital: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-instrument: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:root {
+  color-scheme: dark;
+}
+
+/* Light theme — architectural glass over daylight */
+[data-theme="light"] {
+  color-scheme: light;
+}
+
+html {
+  background: var(--color-void);
+}
+
+body {
+  background:
+    radial-gradient(1200px 800px at 85% -10%, rgba(155, 131, 255, 0.07), transparent 60%),
+    radial-gradient(900px 700px at -10% 20%, rgba(69, 228, 255, 0.05), transparent 55%),
+    var(--color-void);
+  color: var(--color-ink-hi);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+}
+
+::selection {
+  background: rgba(69, 228, 255, 0.25);
+  color: var(--color-ink-hi);
+}
+
+/* ── Focus system ─────────────────────────────────────────────── */
+:focus-visible {
+  outline: 2px solid var(--color-ion);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ── Scrollbars ───────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #1D2C49; border-radius: 8px; border: 2px solid var(--color-void); }
+::-webkit-scrollbar-thumb:hover { background: #26344B; }
+
+/* ── Tabular financial numerals ───────────────────────────────── */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  letter-spacing: -0.01em;
+}
+
+/* ── Signature surfaces ───────────────────────────────────────── */
+.panel {
+  background: linear-gradient(180deg, rgba(23, 35, 59, 0.55), rgba(16, 23, 42, 0.75));
+  border: 1px solid rgba(69, 228, 255, 0.10);
+  border-radius: 14px;
+  backdrop-filter: blur(6px);
+}
+
+.panel-glass {
+  background: linear-gradient(160deg, rgba(38, 52, 75, 0.38), rgba(16, 23, 42, 0.6));
+  border: 1px solid rgba(124, 141, 176, 0.14);
+  border-radius: 14px;
+  backdrop-filter: blur(10px);
+}
+
+.panel-glow {
+  box-shadow:
+    0 0 0 1px rgba(69, 228, 255, 0.08),
+    0 8px 32px -8px rgba(8, 11, 22, 0.9),
+    inset 0 1px 0 rgba(242, 246, 255, 0.04);
+}
+
+.hairline { border-color: rgba(124, 141, 176, 0.14); }
+
+/* ── Gradients (used purposefully, never on every card) ───────── */
+.grad-ion-flux { background-image: linear-gradient(100deg, #45E4FF, #27D7B0); }
+.grad-stellar-passage { background-image: linear-gradient(100deg, #5A6CFF, #9B83FF); }
+.grad-solar-horizon { background-image: linear-gradient(100deg, #F2BC68, #F3B84F); }
+.grad-transaction-flow {
+  background-image: linear-gradient(90deg, rgba(69, 228, 255, 0.0), rgba(69, 228, 255, 0.9), rgba(39, 215, 176, 0.9), rgba(39, 215, 176, 0.0));
+}
+
+.text-grad-ion {
+  background-image: linear-gradient(100deg, #45E4FF 10%, #27D7B0 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ── Instrument ticks (navigation indicator, meters) ──────────── */
+.tick-scale {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(124, 141, 176, 0.25) 0px,
+    rgba(124, 141, 176, 0.25) 1px,
+    transparent 1px,
+    transparent 8px
+  );
+  height: 6px;
+}
+
+/* ── State chips ──────────────────────────────────────────────── */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid;
+}
+
+.chip-ready    { color: #45E4FF; border-color: rgba(69,228,255,.3);  background: rgba(69,228,255,.08); }
+.chip-progress { color: #F2BC68; border-color: rgba(242,188,104,.3); background: rgba(242,188,104,.08); }
+.chip-verified { color: #27D7B0; border-color: rgba(39,215,176,.3);  background: rgba(39,215,176,.08); }
+.chip-released { color: #35C995; border-color: rgba(53,201,149,.3);  background: rgba(53,201,149,.08); }
+.chip-dispute  { color: #FF647C; border-color: rgba(255,100,124,.3); background: rgba(255,100,124,.08); }
+.chip-hold     { color: #F3B84F; border-color: rgba(243,184,79,.3);  background: rgba(243,184,79,.08); }
+.chip-muted    { color: #7C8DB0; border-color: rgba(124,141,176,.25); background: rgba(124,141,176,.08); }
+.chip-neutral  { color: #B8C4DE; border-color: rgba(184,196,222,.25); background: rgba(184,196,222,.07); }
+
+.chip-dot::before {
+  content: "";
+  width: 6px; height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+/* ── Pulse animation for pending states ───────────────────────── */
+@keyframes pulse-amber {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+.pulse-amber { animation: pulse-amber 2.2s var(--ease-instrument) infinite; }
+
+@keyframes flow-dash {
+  to { stroke-dashoffset: -24; }
+}
+.flow-line {
+  stroke-dasharray: 6 6;
+  animation: flow-dash 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-amber, .flow-line, * { animation: none !important; transition-duration: 0.01ms !important; }
+}
+
+/* ── Skeletons ────────────────────────────────────────────────── */
+@keyframes skeleton-sweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: rgba(38, 52, 75, 0.35);
+  border-radius: 8px;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(124, 141, 176, 0.12), transparent);
+  animation: skeleton-sweep 1.6s var(--ease-instrument) infinite;
+}
+
+/* ── Orbit engine canvas frame ────────────────────────────────── */
+.orbit-frame {
+  border: 1px solid rgba(69, 228, 255, 0.12);
+  border-radius: 16px;
+  background:
+    radial-gradient(600px 400px at 50% 60%, rgba(23, 35, 59, 0.6), rgba(8, 11, 22, 0.9));
+  overflow: hidden;
+}
+
+/* ── Data tables ──────────────────────────────────────────────── */
+.data-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.data-table th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-lo);
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(124, 141, 176, 0.14);
+  white-space: nowrap;
+}
+.data-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(124, 141, 176, 0.08);
+  color: var(--color-ink-med);
+  vertical-align: middle;
+}
+.data-table tr:hover td { background: rgba(23, 35, 59, 0.45); }
+
+/* ── Inputs ───────────────────────────────────────────────────── */
+.field {
+  width: 100%;
+  background: rgba(8, 11, 22, 0.6);
+  border: 1px solid rgba(124, 141, 176, 0.22);
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: var(--color-ink-hi);
+  font-size: 13.5px;
+  transition: border-color 150ms var(--ease-instrument), box-shadow 150ms var(--ease-instrument);
+}
+.field::placeholder { color: var(--color-ink-faint); }
+.field:focus {
+  outline: none;
+  border-color: rgba(69, 228, 255, 0.6);
+  box-shadow: 0 0 0 3px rgba(69, 228, 255, 0.12);
+}
+.field-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-ink-lo);
+  margin-bottom: 6px;
+}
+
+/* ── Nav rail ─────────────────────────────────────────────────── */
+.nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--color-ink-lo);
+  font-size: 13px;
+  font-weight: 500;
+  transition: color 160ms var(--ease-instrument), background 160ms var(--ease-instrument);
+}
+.nav-item:hover { color: var(--color-ink-hi); background: rgba(23, 35, 59, 0.6); }
+.nav-item.active { color: var(--color-ion); background: rgba(69, 228, 255, 0.08); }
+.nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 20%;
+  bottom: 20%;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--color-ion);
+  box-shadow: 0 0 10px rgba(69, 228, 255, 0.7);
+}
