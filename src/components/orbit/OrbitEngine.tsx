@@ -35,7 +35,7 @@ function Core({ intensity }: { intensity: number }) {
       <mesh ref={ref}>
         <icosahedronGeometry args={[1.05, 2]} />
         <meshStandardMaterial
-          color="#12233B"
+          color="#1A2214"
           emissive={new THREE.Color("#E88A5C")}
           emissiveIntensity={0.5 + intensity * 0.5}
           wireframe
@@ -179,10 +179,10 @@ export default function OrbitEngine({ data, height = 300 }: { data: OrbitData; h
             <div className="absolute inset-0 rounded-full border border-[rgba(232,138,92,0.25)]" />
             <div className="absolute inset-3 rounded-full border border-[rgba(180,155,217,0.25)] rotate-45" />
             <div className="absolute inset-0 flex items-center justify-center">
-              <div className="w-12 h-12 rounded-full bg-[#12233B] border border-[#E88A5C] shadow-[0_0_24px_rgba(232,138,92,0.4)]" />
+              <div className="w-12 h-12 rounded-full bg-[#1A2214] border border-[#E88A5C] shadow-[0_0_24px_rgba(232,138,92,0.4)]" />
             </div>
-            <div className="absolute -top-1 left-1/2 w-2.5 h-2.5 rounded-full bg-[#58D9A0] shadow-[0_0_10px_58D9A0]" />
-            <div className="absolute bottom-2 -right-1 w-2.5 h-2.5 rounded-full bg-[#B49BD9] shadow-[0_0_10px_B49BD9]" />
+            <div className="absolute -top-1 left-1/2 w-2.5 h-2.5 rounded-full bg-[#58D9A0] shadow-[0_0_10px_#58D9A0]" />
+            <div className="absolute bottom-2 -right-1 w-2.5 h-2.5 rounded-full bg-[#B49BD9] shadow-[0_0_10px_#B49BD9]" />
           </div>
           <p className="mt-4 text-[11.5px] text-[#97A18B]">
             Settlement core · {data.fundedCount} funded orbits · {data.releasedCount} settled pathways

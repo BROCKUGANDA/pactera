@@ -8,6 +8,10 @@ interface ShellState {
   toggleNav: () => void;
   soundEnabled: boolean;
   toggleSound: () => void;
+  hapticsEnabled: boolean;
+  toggleHaptics: () => void;
+  theme: "dark" | "light";
+  toggleTheme: () => void;
   paletteOpen: boolean;
   setPaletteOpen: (open: boolean) => void;
   shortcutsOpen: boolean;
@@ -21,6 +25,10 @@ export const useShell = create<ShellState>()(
       toggleNav: () => set((s) => ({ navCollapsed: !s.navCollapsed })),
       soundEnabled: false,
       toggleSound: () => set((s) => ({ soundEnabled: !s.soundEnabled })),
+      hapticsEnabled: false,
+      toggleHaptics: () => set((s) => ({ hapticsEnabled: !s.hapticsEnabled })),
+      theme: "dark",
+      toggleTheme: () => set((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),
       paletteOpen: false,
       setPaletteOpen: (open) => set({ paletteOpen: open }),
       shortcutsOpen: false,
@@ -37,6 +45,7 @@ export function feedbackTone(kind: "confirm" | "submit" | "verify" | "warn" | "e
   if (!soundEnabled || typeof window === "undefined") return;
   try {
     audioCtx = audioCtx ?? new AudioContext();
+    if (audioCtx.state === "suspended") void audioCtx.resume();
     const freqs: Record<typeof kind, number[]> = {
       confirm: [660, 880],
       submit: [520, 700],
@@ -62,6 +71,7 @@ export function feedbackTone(kind: "confirm" | "submit" | "verify" | "warn" | "e
 
 export function haptic(kind: "light" | "success" | "error" = "light"): void {
   try {
+    if (!useShell.getState().hapticsEnabled) return;
     if (typeof navigator !== "undefined" && "vibrate" in navigator) {
       navigator.vibrate(kind === "light" ? 10 : kind === "success" ? [18, 40, 18] : [30, 60, 30]);
     }

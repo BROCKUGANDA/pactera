@@ -13,3 +13,12 @@ db/*.db-journal
 target/
 *.wasm
 .DS_Store
+prisma/db/*.db
+*.db-journal
+*.log
+dev.log
+upload/
+tool-results/
+download/
+.env.*
+!.env.example

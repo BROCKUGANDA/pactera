@@ -8,7 +8,7 @@ import dynamic from "next/dynamic";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api-client";
-import { PageHeader, Panel, Stat, StateChip, Button, Rise, Skeleton, EmptyState, MonoId, Progress } from "@/components/ui";
+import { PageHeader, Panel, Stat, StateChip, Button, Rise, Skeleton, EmptyState, MonoId, Progress, ErrorNote } from "@/components/ui";
 import { ActivityTimeline, TreasuryExposureMap, IntegrationHealthMonitor } from "@/components/widgets2";
 import { Glyph, GlyphName } from "@/components/glyphs";
 import { toast } from "@/components/shell";
@@ -225,6 +225,8 @@ export default function CommandPage() {
       </div>
 
       {/* Indicator grid */}
+      {overview.error && <ErrorNote message="Command Centre indicators failed to load" detail={overview.error.message} />}
+
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
         {overview.isLoading
           ? [...Array(4)].map((_, i) => <Skeleton key={i} h={92} />)

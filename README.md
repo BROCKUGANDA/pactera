@@ -24,18 +24,19 @@ The core concept is the **Proof-Carrying Transaction**: every settlement is conn
 | Proof Network (bundles, hashes, signatures, review, challenges) | ✅ Working | SHA-256 content hashes, ed25519 signatures by issuer attestation keys, buyer/verifier review, challenge workflow |
 | Settlement Engine (escrow, funding, milestone release, refunds) | ✅ Working | Deterministic eligibility (6 checks), approval gates, idempotency keys, receipt per transaction |
 | **Real Stellar testnet settlement** | ✅ Working | Native escrow rail: funding, releases and refunds are REAL XLM payments between provisioned accounts — hashes in `docs/DEPLOYMENT-EVIDENCE.md` |
-| Soroban contract suite | 🟡 Source complete | 6 contracts + tests in `contracts/`; requires Rust toolchain to build/deploy (see `contracts/README.md`); app's executor adapter activates the rail automatically when `SETTLEMENT_EXECUTOR=soroban` + contract id are set |
+| Soroban contract suite | ✅ Working (testnet) | 6 contracts built (`wasm32v1-none`), deployed to Stellar testnet, and exercised end-to-end via `SETTLEMENT_EXECUTOR=soroban` (fund → evidence → verify → release → dispute → refund). Contract ids + tx hashes in `docs/DEPLOYMENT-EVIDENCE.md`; rebuild/redeploy via `contracts/build.ps1|sh` + `scripts/deploy-soroban.mjs` |
 | Reconciliation (internal ledger ↔ Horizon) | ✅ Working | Horizon-observed payments matched to instructions; unmatched/missing surfaced |
 | Dispute workflow (scoped hold, review, resolution) | ✅ Working | Only the disputed milestone holds; resolution routes approvals to the paying org |
 | AgentOS (registration, policy engine, execution log, simulator) | ✅ Working | Deterministic policy evaluation; agents cannot move money (settlement routes require human approval records) |
 | Treasury (on-chain vs projection, exposure, forecast) | ✅ Working | On-chain balances observed live from Horizon; internal projections labeled as such |
 | Intelligence (indicators with source/freshness/methodology) | ✅ Working | No invented credit scores; anomaly scan is deterministic rules |
-| Network (adapter registry, health probes, API keys, signed webhooks) | ✅ Working | x402/MPP adapters declared, not configured — no simulated payments presented as real |
+| Network (adapter registry, health probes, API keys, signed webhooks) | ✅ Working | Oracle/ERP/logistics adapters are real env-gated REST consumers (`callAdapter`); x402 + MPP payment rails are live in `apps/paid-api` (below) |
+| Paid-API rails (x402 exact + MPP charge) | ✅ Working (testnet) | `apps/paid-api` sells premium data over Stellar testnet USDC: x402 with in-process self-facilitation (no hosted dependency) and MPP charge mode. AgentOS `paid_api.purchase` executes policy-gated purchases against it; internal aggregates are served only with a hashed API key |
 | Audit trail (hash-chained, tamper-evident) | ✅ Working | Chain verification walks every entry; breakage is detected |
 | 3D Orbit Engine | ✅ Working | R3F scene driven by live agreement state; quality tiers + static fallback |
-| Tests | ✅ 22 passing | Money precision, security/adversarial, state machines, audit chain, RBAC |
+| Tests | ✅ 42 unit/domain + 8 E2E passing | Money precision, security/adversarial, state machines, audit chain, RBAC, CAS concurrency, SoD, agent budgets, export/webhook hardening; Playwright sign-in/unauthorized/journey smoke |
 
-**Not implemented / intentionally declared:** x402 and MPP payment rails (adapters declared, activation requires a connected service), Oracle/ERP/logistics adapters (registry stubs with capability declarations), passkey authentication (session credentials shipped; Smart Account Kit deliberately deferred pending its audit status), mainnet operation (testnet only; production requires an independent security review).
+**Intentionally deferred:** Smart Account Kit passkey accounts (client kits have not completed a public audit — WebAuthn passkeys over the existing session model are shipped instead, with password fallback), mainnet operation (testnet only; production requires an independent security review). PostgreSQL/Redis/NATS/Temporal are production wirings with in-process fallbacks (see `docs/ENVIRONMENT.md`); the demo path needs none of them.
 
 ## Quick start (judge path)
 
@@ -44,8 +45,13 @@ The core concept is the **Proof-Carrying Transaction**: every settlement is conn
 npm install
 npx prisma db push
 
-# 2. Configure
+# 2. Configure (replace the two dev secrets before any non-local use)
 cp .env.example .env     # defaults target Stellar TESTNET
+
+# 2b. (Optional) Soroban rail: reuse the deployed testnet contracts recorded in
+#     docs/DEPLOYMENT-EVIDENCE.md, or redeploy your own (contracts/README.md):
+#     SETTLEMENT_EXECUTOR=soroban + SOROBAN_*_ID values in .env, then:
+npm run verify:deployment
 
 # 3. Seed the demonstration ecosystem (real friendbot-funded testnet accounts)
 npm run db:seed
@@ -87,7 +93,7 @@ contracts/                Soroban suite (Rust) — 6 contracts + tests + deploym
 docs/                     Deployment evidence, threat model, environment, demo script
 ```
 
-**Backend shape:** a modular monolith inside Next.js route handlers with NestJS-style domain boundaries (validation → RBAC → domain service → audit → events). Domains are independently extractable services; the data contract (typed domain events) is the extraction seam. PostgreSQL is the production target — the Prisma schema is Postgres-compatible and SQLite is the development provider. Redis/NATS/Temporal are documented integration points, not hard dependencies of the demo.
+**Backend shape:** a modular monolith inside Next.js route handlers with NestJS-style domain boundaries (validation → RBAC → domain service → audit → events). Domains are independently extractable services; the data contract (typed domain events) is the extraction seam. PostgreSQL is the production target (`prisma/schema.postgres.prisma`, generated by `scripts/sync-postgres-schema.mjs`; `docker compose up -d postgres` for local infra). Redis rate limiting, the NATS outbox relay and `apps/worker` Temporal loops activate from env vars and fall back to in-process equivalents — the demo path needs none of them. `apps/paid-api` is the standalone x402/MPP seller the AgentOS runtime purchases from.
 
 **The rule that shapes everything:** the server is the single source of financial truth. The frontend renders and submits; it never decides state. A payment is CONFIRMED only when Horizon observes the transaction succeed — submission never marks money as moved.
 
@@ -118,9 +124,17 @@ A visual language inspired by orbital mechanics, precision instruments and deep-
 ## Testing
 
 ```bash
-npm test     # 22 tests: money precision, adversarial authorization, tenant isolation,
-             # idempotency, invalid transitions, audit tamper detection, RBAC, webhooks
+npm test                  # 42 tests: money precision, adversarial authorization, tenant isolation,
+                          # idempotency, CAS concurrency, SoD, agent budgets, audit tamper detection,
+                          # RBAC, webhook/export hardening, dispute-refund gate, state machines
+npx playwright test       # 8 E2E smoke tests (Chromium): sign-in, route guards, workspace journeys
+                          # (requires seeded DB; reuses a running dev server on :3100)
+node scripts/load-smoke.mjs http://localhost:3100   # 100-request public-endpoint load smoke
+cargo test --manifest-path contracts/Cargo.toml     # Soroban contract tests (build wasms first)
 ```
+
+Run tests sequentially on slow machines — the domain suite shares one SQLite file and
+parallel heavy suites can time out spuriously.
 
 ## Environment
 

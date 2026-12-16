@@ -41,7 +41,9 @@ const NAV: { href: string; label: string; glyph: GlyphName; group: string }[] = 
   { href: "/command", label: "Command Centre", glyph: "compass", group: "Operate" },
   { href: "/commerce", label: "Commerce", glyph: "procurement", group: "Operate" },
   { href: "/agreements", label: "Agreements", glyph: "agreement", group: "Operate" },
+  { href: "/agreements/templates", label: "Templates", glyph: "agreement", group: "Operate" },
   { href: "/proof", label: "Proof Network", glyph: "proof", group: "Operate" },
+  { href: "/disputes", label: "Disputes", glyph: "dispute", group: "Operate" },
   { href: "/settlement", label: "Settlement", glyph: "escrow", group: "Operate" },
   { href: "/agents", label: "AgentOS", glyph: "agent", group: "Autonomy" },
   { href: "/treasury", label: "Treasury", glyph: "treasury", group: "Capital" },
@@ -83,8 +85,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { navCollapsed, toggleNav, paletteOpen, setPaletteOpen, soundEnabled, toggleSound, shortcutsOpen, toggleShortcuts } = useShell();
-  const { data: me } = useQuery<Me>({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/me") });
+  const { navCollapsed, toggleNav, paletteOpen, setPaletteOpen, soundEnabled, toggleSound, hapticsEnabled, toggleHaptics, theme, toggleTheme, shortcutsOpen, toggleShortcuts } = useShell();
+  const { data: me, isError: meError } = useQuery<Me>({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/me") });
+  // Session lost/expired: leave the hollow shell for the sign-in page.
+  useEffect(() => {
+    if (meError && pathname !== "/signin" && pathname !== "/signup") {
+      router.push(`/signin?next=${encodeURIComponent(pathname)}`);
+    }
+  }, [meError, pathname, router]);
+  // Theme preference → document attribute (inline init script prevents FOUC).
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+  // Offline awareness: banner + stale-data honesty while disconnected.
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
   const notifications = useQuery<NotificationsResp>({
     queryKey: ["notifications"],
     queryFn: () => api.get<NotificationsResp>("/api/v1/notifications"),
@@ -190,8 +214,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {!navCollapsed && <Kbd>?</Kbd>}
           </button>
           <button onClick={toggleSound} className="nav-item w-full" title="Feedback tones (never autoplay)">
-            <Glyph name={soundEnabled ? "pulse" : "lock"} size={16} />
+            <Glyph name={soundEnabled ? "bell" : "lock"} size={16} />
             {!navCollapsed && <span>{soundEnabled ? "Tones on" : "Tones off"}</span>}
+          </button>
+          <button onClick={toggleHaptics} className="nav-item w-full" title="Haptic feedback (supported devices only)">
+            <Glyph name={hapticsEnabled ? "pulse" : "lock"} size={16} />
+            {!navCollapsed && <span>{hapticsEnabled ? "Haptics on" : "Haptics off"}</span>}
+          </button>
+          <button onClick={toggleTheme} className="nav-item w-full" title="Toggle light/dark theme" aria-pressed={theme === "light"}>
+            <Glyph name="orbit" size={16} />
+            {!navCollapsed && <span>{theme === "light" ? "Light theme" : "Dark theme"}</span>}
           </button>
           <button onClick={toggleNav} className="nav-item w-full" title="Toggle navigation">
             <Glyph name={navCollapsed ? "arrow-right" : "arrow-left"} size={16} />
@@ -216,6 +248,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Kbd>⌘K</Kbd>
           </button>
           <div className="flex-1" />
+          <WalletChip />
           <button
             onClick={() => setBellOpen((v) => !v)}
             className="relative panel px-2.5 py-1.5 text-[#97A18B] hover:text-[#F5F2E8] transition-colors"
@@ -297,7 +330,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </AnimatePresence>
 
-        <main className="flex-1 px-5 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">{children}</main>
+        {!online && (
+          <div role="alert" className="mx-5 lg:mx-8 mt-4 rounded-[10px] border border-[rgba(228,101,111,0.35)] bg-[rgba(228,101,111,0.08)] px-4 py-2.5 text-[12.5px] text-[#EE9BA3]">
+            You are offline — changes will not save and shown data may be stale. Reconnect to continue.
+          </div>
+        )}
+        <main className="flex-1 px-5 lg:px-8 py-6 pb-24 lg:pb-6 max-w-[1440px] w-full mx-auto">{children}</main>
         <footer className="px-5 lg:px-8 py-3 border-t border-[rgba(151,161,139,0.08)] text-[10.5px] text-[#6E7A62] flex flex-wrap gap-3 justify-between">
           <span>PACTERRA · Stellar {process.env.NEXT_PUBLIC_NETWORK ?? "testnet"} · settlement fee disclosed before every irreversible transaction</span>
           <a href="/api/v1/public/health" className="hover:text-[#82AEDC]" target="_blank">system status</a>
@@ -309,6 +347,81 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <MobileNav />
       <ToastHost />
     </div>
+  );
+}
+
+interface FreighterLike {
+  isConnected(): Promise<{ isConnected: boolean }>;
+  getPublicKey(): Promise<string>;
+  signMessage?: (message: string) => Promise<unknown>;
+}
+
+/**
+ * Freighter wallet chip — read/connect only. Custodial testnet signing for
+ * escrow operations stays server-side and labelled; no wallet secrets enter
+ * the app. Renders nothing when Freighter is absent.
+ */
+function WalletChip() {
+  const [address, setAddress] = useState<string | null>(null);
+  const [available, setAvailable] = useState(false);
+
+  useEffect(() => {
+    // Named const: feature-detecting the browser-injected Freighter API.
+    const injected = (window as unknown as { freighterApi?: FreighterLike }).freighterApi;
+    if (!injected) return;
+    setAvailable(true);
+    injected
+      .isConnected()
+      .then(async (r) => {
+        if (r.isConnected) setAddress(await injected.getPublicKey());
+      })
+      .catch(() => undefined);
+  }, []);
+
+  if (!available) return null;
+
+  const api = () => (window as unknown as { freighterApi?: FreighterLike }).freighterApi;
+
+  const connect = async () => {
+    try {
+      const pk = await api()?.getPublicKey();
+      if (pk) {
+        setAddress(pk);
+        toast("ok", "Freighter connected", `${pk.slice(0, 6)}…${pk.slice(-4)}`);
+      }
+    } catch {
+      toast("err", "Wallet connection failed", "Freighter did not return a public key.");
+    }
+  };
+
+  const signTest = async () => {
+    const freighter = api();
+    if (!freighter?.signMessage) return;
+    try {
+      await freighter.signMessage("pacterra-wallet-check");
+      toast("ok", "Wallet signature received", "Freighter signed the PACTERRA check message.");
+    } catch {
+      toast("err", "Wallet signing failed", "The signature request was rejected in Freighter.");
+    }
+  };
+
+  if (!address) {
+    return (
+      <button onClick={connect} className="panel px-2.5 py-1.5 text-[12px] text-[#97A18B] hover:text-[#F5F2E8] transition-colors" title="Connect Freighter wallet (read-only)">
+        <span className="inline-flex items-center gap-1.5"><Glyph name="lock" size={13} /> Wallet</span>
+      </button>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="chip chip-verified" title={address}>{`${address.slice(0, 6)}…${address.slice(-4)}`}</span>
+      {typeof api()?.signMessage === "function" && (
+        <button onClick={signTest} className="text-[11.5px] text-[#97A18B] hover:text-[#F5F2E8] transition-colors" title="Ask Freighter to sign a test message">
+          sign test
+        </button>
+      )}
+    </span>
   );
 }
 

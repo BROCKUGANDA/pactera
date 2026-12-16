@@ -7,6 +7,7 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
 import { PageHeader, Panel, Button, Field, Input, Select, StateChip, Skeleton, Dialog, Rise, OkNote, ErrorNote, MonoId } from "@/components/ui";
+import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/browser";
 import { Glyph } from "@/components/glyphs";
 import { toast } from "@/components/shell";
 import { timeAgo } from "@/components/bits";
@@ -64,6 +65,21 @@ export default function OrganizationPage() {
     onError: (e) => toast("err", "Decision failed", (e as ApiError).message),
   });
 
+  const registerPasskey = async () => {
+    try {
+      const { startRegistration } = await import("@simplewebauthn/browser");
+      const begun = await api.post<{ options: PublicKeyCredentialCreationOptionsJSON; challengeId: string }>(
+        "/api/v1/auth/passkey-register-options",
+        {}
+      );
+      const attestation = await startRegistration({ optionsJSON: begun.options });
+      await api.post("/api/v1/auth/passkey-register-verify", { challengeId: begun.challengeId, response: attestation });
+      toast("ok", "Passkey registered", "You can now sign in with this device's passkey.");
+    } catch (e) {
+      toast("err", "Passkey registration failed", e instanceof Error ? e.message : "Unknown error");
+    }
+  };
+
   const pending = org.data?.approvals ?? [];
 
   return (
@@ -78,10 +94,13 @@ export default function OrganizationPage() {
             <a href="/api/v1/export/audit" download className="inline-flex">
               <Button variant="ghost" size="sm" glyph="evidence">Export audit</Button>
             </a>
+            <Button variant="ghost" size="sm" glyph="lock" onClick={registerPasskey}>Register passkey</Button>
             <Button variant="ghost" size="sm" glyph="organization" onClick={() => setSettingsOpen(true)}>Settings</Button>
           </>
         }
       />
+
+      {org.error && <ErrorNote message="Organization failed to load" detail={org.error.message} />}
 
       <div className="grid xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2 flex flex-col gap-4">
@@ -246,12 +265,18 @@ function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const qc = useQueryClient();
   const [form, setForm] = useState({ email: "", role: "BUYER", title: "" });
   const [error, setError] = useState<string | null>(null);
+  const [inviteLink, setInviteLink] = useState<string | null>(null);
   const invite = useMutation({
-    mutationFn: () => api.post("/api/v1/organization", { action: "invite", ...form }),
-    onSuccess: () => {
-      toast("ok", "Member added", "They can sign in with this email immediately (demo provisioning).");
+    mutationFn: () => api.post<{ inviteToken?: string }>("/api/v1/organization", { action: "invite", ...form }),
+    onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["org"] });
-      onClose();
+      if (data.inviteToken) {
+        // One-time acceptance link (7-day expiry) — shown only here, never stored.
+        setInviteLink(`${window.location.origin}/invite?token=${data.inviteToken}`);
+      } else {
+        toast("ok", "Member added", "They can sign in with this email immediately (demo provisioning).");
+        onClose();
+      }
     },
     onError: (e) => setError((e as ApiError).message),
   });
@@ -266,9 +291,18 @@ function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void })
           <Field label="Title"><Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Procurement lead" /></Field>
         </div>
         {error && <ErrorNote message="Invite failed" detail={error} />}
+        {inviteLink && (
+          <div className="rounded-[10px] border border-[rgba(98,199,149,0.3)] bg-[rgba(98,199,149,0.06)] px-4 py-3">
+            <p className="text-[12.5px] text-[#8FDCC0] mb-2">Invite created (membership pending). Share this one-time link — it expires in 7 days and is shown only now:</p>
+            <div className="flex gap-2">
+              <Input readOnly value={inviteLink} className="flex-1" />
+              <Button size="sm" variant="ghost" onClick={() => { void navigator.clipboard.writeText(inviteLink); toast("ok", "Link copied"); }}>Copy</Button>
+            </div>
+          </div>
+        )}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button glyph="plus" loading={invite.isPending} disabled={!form.email} onClick={() => invite.mutate()}>Invite</Button>
+          <Button variant="ghost" onClick={onClose}>{inviteLink ? "Done" : "Cancel"}</Button>
+          {!inviteLink && <Button glyph="plus" loading={invite.isPending} disabled={!form.email} onClick={() => invite.mutate()}>Invite</Button>}
         </div>
       </div>
     </Dialog>

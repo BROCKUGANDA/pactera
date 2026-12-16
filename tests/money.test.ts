@@ -16,6 +16,9 @@ describe("minor-unit money", () => {
     expect(() => toMinor("abc")).toThrow();
     expect(() => toMinor("-5")).toThrow();
     expect(() => toMinor("1.2.3")).toThrow();
+    // Over-precision (>7dp for XLM) is refused, never truncated.
+    expect(() => toMinor("1.12345678")).toThrow(/more precision/);
+    expect(() => toMinor("0.00000001")).toThrow(/more precision/);
     expect(MinorAmount.safeParse("12x").success).toBe(false);
     expect(MinorAmount.safeParse("-1").success).toBe(false);
     expect(MinorAmount.safeParse("0").success).toBe(true);
@@ -46,6 +49,13 @@ describe("minor-unit money", () => {
     expect(mulBpsMinor("19900000000", 25)).toBe("49750000"); // 0.25% of 1990 XLM
     expect(mulBpsMinor("100000000", 0)).toBe("0");
     expect(mulBpsMinor("100000000", 10000)).toBe("100000000"); // 100%
+  });
+
+  it("rounds fee multiplication half-up at exactly .5 minor unit", () => {
+    // 1000001 * 5000bps = 500000.5 minor units → 500001 (not truncation 500000)
+    expect(mulBpsMinor("1000001", 5000)).toBe("500001");
+    expect(mulBpsMinor("1000000", 5000)).toBe("500000");
+    expect(mulBpsMinor("999999", 5000)).toBe("500000"); // 499999.5 → 500000
   });
 
   it("sums allocations", () => {

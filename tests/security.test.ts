@@ -2,8 +2,7 @@
 // idempotency, unauthorized refunds, invalid state transitions, audit chain
 // tamper detection, webhook signature integrity.
 
-import { describe, expect, it, beforeAll } from "vitest";
-import { execSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
 import { prisma } from "@/server/db";
 import { authorizeForOrg, hashPassword } from "@/server/auth";
 import { AppError } from "@/server/errors";
@@ -29,11 +28,8 @@ async function mkActor(name: string, orgName: string, role: Actor["role"] = "OWN
   return { type: "USER", id: user.id, orgId: org.id, role: role ?? "OWNER" };
 }
 
-beforeAll(async () => {
-  // Fresh isolated DB per run — schema is pushed via `prisma db push` against
-  // DATABASE_URL=file:./db/test.db in CI; locally the connection simply no-ops.
-  execSync("rm -f db/test.db db/test.db-journal", { stdio: "ignore" });
-});
+// Test DB persists across runs (prisma/db/test.db, pushed in CI) — fixtures
+// must use unique emails/slugs/addresses (see mkActor + random suffixes).
 
 describe("tenant isolation", () => {
   it("authorizeForOrg rejects non-members", async () => {
@@ -158,7 +154,7 @@ describe("financial invariants", () => {
 
     await prisma.agreement.update({ where: { id: agreement.id }, data: { status: "ACTIVE" } });
     const escrow = await prisma.escrowAccount.create({
-      data: { agreementId: agreement.id, address: `G${"A".repeat(54)}${Date.now() % 10}`, executor: "native-escrow", keyRef: "none" },
+      data: { agreementId: agreement.id, address: `G${"A".repeat(50)}${String(Math.floor(Math.random() * 100000)).padStart(5, "0")}`, executor: "native-escrow", keyRef: "none" },
     });
     await createFundingInstruction(agreement.id, buyer);
     // Duplicate funding instruction (same idempotency key) is refused.
@@ -174,7 +170,7 @@ describe("financial invariants", () => {
       include: { escrow: true },
     });
     await prisma.escrowAccount.create({
-      data: { agreementId: agreement.id, address: `G${"B".repeat(54)}${Date.now() % 10}`, executor: "native-escrow", keyRef: "none", fundedMinor: "100000000", status: "FUNDED" },
+      data: { agreementId: agreement.id, address: `G${"B".repeat(50)}${String(Math.floor(Math.random() * 100000)).padStart(5, "0")}`, executor: "native-escrow", keyRef: "none", fundedMinor: "100000000", status: "FUNDED" },
     });
     await expect(executeRefund(agreement.id, buyer)).rejects.toMatchObject({ code: "POLICY_DENIED" });
   });

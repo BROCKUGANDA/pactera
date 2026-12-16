@@ -6,7 +6,7 @@
 import React, { useState, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
-import { PageHeader, Panel, Button, Stat, Skeleton, EmptyState, Field, Input, Dialog, Rise, MonoId, StateChip } from "@/components/ui";
+import { PageHeader, Panel, Button, Stat, Skeleton, EmptyState, Field, Input, Dialog, Rise, MonoId, StateChip, ErrorNote } from "@/components/ui";
 import { TreasuryExposureMap, MethodologyNote } from "@/components/widgets2";
 import { Countdown } from "@/components/bits";
 import { Glyph } from "@/components/glyphs";
@@ -23,7 +23,7 @@ interface Treasury {
   disclosure: string;
   escrows: { id: string; address: string; status: string; fundedMinor: string; releasedMinor: string; refundedMinor: string; agreement: { reference: string; status: string } }[];
 }
-interface Forecast { points: { day: string; inflowMinor: string; outflowMinor: string; netMinor: string }[]; methodology: string }
+interface Forecast { points: { day: string; inflowMinor: string; outflowMinor: string; netMinor: string }[]; methodology: string; oracle?: { symbol: string; price: string; source: string; fetchedAt: string } | null }
 interface Intel { exposureByCounterparty: { counterparty: string; exposureMinor: string; display: string }[] }
 interface Scheduled { scheduled: { id: string; label: string; amountMinor: string; assetCode: string; dueAt: string; status: string }[] }
 interface Recon { entries: { id: string; txHash: string; direction: string; amountMinor: string; status: string; observedAt: string }[]; matched: number; unmatched: number; missing: number; healthy: boolean }
@@ -95,7 +95,8 @@ export default function TreasuryPage() {
 
       <div className="grid xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2 flex flex-col gap-4">
-          <Panel title="Cash-flow forecast (30 days)" glyph="intelligence" subtitle="Deterministic projection from scheduled payments and obligations due">
+          <Panel title="Cash-flow forecast (30 days)" glyph="intelligence" subtitle={`Deterministic projection from scheduled payments and obligations due${forecast.data?.oracle ? ` · XLM oracle ${forecast.data.oracle.price} via ${forecast.data.oracle.source} at ${new Date(forecast.data.oracle.fetchedAt).toLocaleTimeString()}` : " · oracle not configured"}`}>
+            {treasury.error && <ErrorNote message="Treasury failed to load" detail={treasury.error.message} />}
             {forecast.isLoading ? <Skeleton h={180} /> : (
               <>
                 <div className="flex items-end gap-[3px] h-[150px] px-1">

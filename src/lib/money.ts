@@ -60,7 +60,8 @@ export function subMinor(a: string, b: string): string {
 }
 
 export function mulBpsMinor(a: string, bps: number): string {
-  return ((BigInt(a) * BigInt(bps)) / 10000n).toString();
+  // Half-up at exactly .5 minor unit (amounts/bps are non-negative here).
+  return ((BigInt(a) * BigInt(bps) + 5000n) / 10000n).toString();
 }
 
 export function cmpMinor(a: string, b: string): -1 | 0 | 1 {

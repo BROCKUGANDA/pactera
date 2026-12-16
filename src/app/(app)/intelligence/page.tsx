@@ -6,7 +6,7 @@
 import React, { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import { PageHeader, Panel, Stat, Skeleton, Rise } from "@/components/ui";
+import { PageHeader, Panel, Stat, Skeleton, Rise, ErrorNote } from "@/components/ui";
 import { TreasuryExposureMap, MethodologyNote, CrossOrgActivityGraph } from "@/components/widgets2";
 import { BarSeries, Donut } from "@/components/charts";
 import { Glyph } from "@/components/glyphs";
@@ -63,6 +63,8 @@ export default function IntelligencePage() {
         title="Commercial Intelligence"
         subtitle="Every indicator below discloses its source, freshness and methodology — no proprietary credit scores without data"
       />
+
+      {intel.error && <ErrorNote message="Intelligence failed to load" detail={intel.error.message} />}
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-6">
         {intel.isLoading

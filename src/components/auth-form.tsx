@@ -1,14 +1,18 @@
 "use client";
 
 import React, { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError } from "@/lib/api-client";
 import { Button, Field, Input, Select, ErrorNote, Rise } from "@/components/ui";
 import { PacterraMark, PacterraWordmark, Glyph } from "@/components/glyphs";
 import { feedbackTone, haptic } from "@/lib/stores";
+import type { PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 
 export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextRaw = searchParams.get("next") ?? "";
+  const nextPath = nextRaw.startsWith("/") && !nextRaw.startsWith("//") ? nextRaw : "/command";
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -19,6 +23,34 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
     orgKind: "BUYER",
     country: "",
   });
+
+  const [passkeySupported] = useState(
+    () => typeof window !== "undefined" && "PublicKeyCredential" in window
+  );
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
+
+  const passkeyLogin = async () => {
+    setPasskeyLoading(true);
+    setError(null);
+    try {
+      const { startAuthentication } = await import("@simplewebauthn/browser");
+      const begun = await api.post<{ options: PublicKeyCredentialRequestOptionsJSON; challengeId: string }>(
+        "/api/v1/auth/passkey-login-options",
+        {}
+      );
+      const assertion = await startAuthentication({ optionsJSON: begun.options });
+      await api.post("/api/v1/auth/passkey-login-verify", { challengeId: begun.challengeId, response: assertion });
+      feedbackTone("confirm");
+      haptic("success");
+      router.push(nextPath);
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Passkey sign-in was cancelled or failed");
+      haptic("error");
+    } finally {
+      setPasskeyLoading(false);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,7 +64,7 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
       }
       feedbackTone("confirm");
       haptic("success");
-      router.push("/command");
+      router.push(nextPath);
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong");
@@ -91,6 +123,11 @@ export function AuthForm({ mode }: { mode: "signin" | "signup" }) {
             <Button type="submit" size="lg" loading={loading} glyph="authorization">
               {mode === "signin" ? "Enter command centre" : "Create workspace"}
             </Button>
+            {mode === "signin" && passkeySupported && (
+              <Button type="button" variant="ghost" size="lg" loading={passkeyLoading} glyph="lock" onClick={passkeyLogin}>
+                Sign in with passkey
+              </Button>
+            )}
           </form>
           <p className="mt-5 text-[12px] text-[#97A18B] text-center">
             {mode === "signin" ? (

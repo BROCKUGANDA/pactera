@@ -75,7 +75,7 @@ export function ObligationGraph({
 
   return (
     <div className="overflow-x-auto">
-      <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ minWidth: Math.min(W, 680) }} role="img" aria-label="Obligation dependency graph">
+      <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ minWidth: Math.min(W, 680) }} role={onSelect ? "group" : "img"} aria-label="Obligation dependency graph">
         <defs>
           <marker id="og-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
             <path d="M0 0L8 4L0 8" fill="none" stroke="#6E7A62" strokeWidth="1.4" />
@@ -115,6 +115,19 @@ export function ObligationGraph({
               key={o.id}
               transform={`translate(${pos.x},${pos.y})`}
               onClick={() => onSelect?.(o.key)}
+              tabIndex={onSelect ? 0 : undefined}
+              role={onSelect ? "button" : undefined}
+              aria-label={onSelect ? `Obligation ${o.key}, status ${o.status.replace(/_/g, " ")}` : undefined}
+              onKeyDown={
+                onSelect
+                  ? (e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelect(o.key);
+                      }
+                    }
+                  : undefined
+              }
               style={{ cursor: onSelect ? "pointer" : "default" }}
             >
               {selected && <circle r="34" fill="url(#og-core)" />}
@@ -313,7 +326,24 @@ export function ProofConstellation({ items, onSelect }: { items: ConstellationIt
         const y = cy + Math.sin(angle) * r;
         const color = e.status === "VERIFIED" ? "#62C795" : e.status === "REJECTED" ? "#E4656F" : e.status === "CHALLENGED" ? "#DFA84E" : "#DCB264";
         return (
-          <g key={e.id} onClick={() => onSelect?.(e.id)} style={{ cursor: onSelect ? "pointer" : "default" }}>
+          <g
+            key={e.id}
+            onClick={() => onSelect?.(e.id)}
+            tabIndex={onSelect ? 0 : undefined}
+            role={onSelect ? "button" : undefined}
+            aria-label={onSelect ? `Evidence ${e.title ?? e.id}` : undefined}
+            onKeyDown={
+              onSelect
+                ? (ev) => {
+                    if (ev.key === "Enter" || ev.key === " ") {
+                      ev.preventDefault();
+                      onSelect(e.id);
+                    }
+                  }
+                : undefined
+            }
+            style={{ cursor: onSelect ? "pointer" : "default" }}
+          >
             <line x1={cx} y1={cy} x2={x} y2={y} stroke="rgba(151,161,139,0.35)" strokeWidth="1" className={e.status === "SUBMITTED" ? "flow-line" : ""} />
             <circle cx={x} cy={y} r="5.5" fill="rgba(11,14,9,1)" stroke={color} strokeWidth="1.6" />
             <circle cx={x} cy={y} r="2" fill={color} />

@@ -7,7 +7,7 @@
 import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api-client";
-import { PageHeader, Panel, Button, StateChip, Skeleton, EmptyState, MonoId, Rise, OkNote, Stat } from "@/components/ui";
+import { PageHeader, Panel, Button, StateChip, Skeleton, EmptyState, MonoId, Rise, OkNote, Stat, ErrorNote } from "@/components/ui";
 import { SettlementPulse, VerificationScorecard } from "@/components/widgets";
 import { TransactionInspector, IntegrationHealthMonitor } from "@/components/widgets2";
 import { Glyph } from "@/components/glyphs";
@@ -103,6 +103,7 @@ export default function SettlementPage() {
 
       <div className="grid lg:grid-cols-2 gap-4 mb-6">
         <Panel title="Escrow accounts" glyph="escrow" subtitle="Stellar accounts holding program funds">
+          {escrows.error && <ErrorNote message="Escrow accounts failed to load" detail={escrows.error.message} />}
           {escrows.isLoading ? <Skeleton h={120} /> : escrows.data?.escrows.length === 0 ? (
             <EmptyState glyph="escrow" title="No escrow accounts" detail="Provision escrow from an accepted agreement to fund it on testnet." />
           ) : (

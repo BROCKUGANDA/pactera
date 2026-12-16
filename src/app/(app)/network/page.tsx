@@ -74,6 +74,7 @@ export default function NetworkPage() {
       <div className="grid xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2 flex flex-col gap-4">
           <Panel title="Integration health" glyph="integration" subtitle="Bounded probes with timeout, latency and status history">
+            {network.error && <ErrorNote message="Network integrations failed to load" detail={network.error.message} />}
             {network.isLoading ? <Skeleton h={180} /> : <IntegrationHealthMonitor reports={network.data?.adapters ?? []} />}
           </Panel>
           <Panel title="Adapter registry" glyph="audit" subtitle="Capability declarations — what each adapter does and what it requires">

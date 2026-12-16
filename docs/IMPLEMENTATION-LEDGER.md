@@ -56,18 +56,45 @@ Status: **2026-12-15** (build period day 1). This ledger is maintained honestly 
 
 ## 🟡 Partially complete
 
-- **Soroban contracts** — full source for all 6 contracts + extensive tests authored against documented SDK 30 patterns; NOT compiled here (no Rust toolchain in sandbox — documented in `contracts/README.md`). CI must run `cargo test`; minor API drift may need fixture fixes.
-- **x402 / MPP rails** — adapter descriptors registered with capability declarations; activation requires a connected service. No simulated payment data is shown anywhere.
-- **Wallet connect (Freighter/Smart Account Kit)** — pending external signing flow; current signing is platform-custodial testnet keys, explicitly labeled. Deliberate: Smart Account Kit's audit status is unresolved.
-- **Webhook delivery loop** — delivery + HMAC + retries implemented; production needs a scheduled worker (Temporal/worker cron), currently triggerable via dispatch endpoint.
+- **Contracts remain unaudited** — compiled and testnet-deployed (see update below); independent security review still required before any mainnet/value use.
+- **Native-escrow rail custody** — platform-custodial testnet keys (labeled in-product); the Soroban vault is the production custody path.
 
 ## ⛔ Blocked / not started (honest)
 
 - **Mainnet operation** — blocked by design on independent security review.
-- **Passkey authentication** — deferred pending Smart Account Kit audit.
-- **Oracle/ERP/logistics adapters** — capability declarations only.
-- **Load testing, chaos injection, clean-room deployment rehearsal** — planned (build days 3–5).
-- **Soroban testnet deployment evidence for the contract suite** — requires Rust toolchain; instructions + judge checklist provided.
+- **Smart Account Kit passkey accounts** — deferred pending the kits' public audit (WebAuthn passkeys shipped instead; see update).
+- **Chaos/failure-injection programme** — partially covered by adversarial + concurrency tests; no dedicated chaos harness yet.
+
+---
+
+## Update 2026-12-16 — audit, polish & harden programme
+
+### Findings fixed (F1–F20)
+- [x] Settlement CAS claims (no double-execute under concurrency), tenant-scope closure on create-agreement, segregation of duties on approvals, approval role-satisfaction, single-use approval consumption, audit-chain serialization, webhook secret hashing (disclosed once), SSRF guard on webhook targets, audit export permissions + spreadsheet-formula neutralization, agent daily/monthly budget enforcement, dispute-scoped refund gating, route-level rate limiting, versioned event schemas, redacted public health, deployment verification script.
+
+### Soroban (built, tested, deployed)
+- [x] All 6 contracts compile for `wasm32v1-none`; `cargo test` green (incl. money-safety regressions: checked arithmetic, release=reentry-safe checks-effects, fee cap, evidence revocation).
+- [x] Deployed to Stellar testnet via Stellar CLI 30 + `scripts/deploy-soroban.mjs`; ids + deploy txs in `docs/DEPLOYMENT-EVIDENCE.md`.
+- [x] Server executor speaks the real controller ABI; `npm run demo` with `SETTLEMENT_EXECUTOR=soroban` completed the full journey on-chain (fund, release ×2, authorized refund, reconciliation, agent boundary block).
+
+### x402 / MPP paid rails
+- [x] `apps/paid-api`: x402 exact seller with in-process self-facilitation (deterministic; hosted facilitator selectable via `FACILITATOR_URL`), MPP charge mode, internal paid-data route (API-key auth, aggregates only).
+- [x] AgentOS `paid_api.purchase` executes policy-gated purchases on both rails (budget/allowlist enforced before any spend; verified settlement txs on testnet).
+
+### Auth & UX
+- [x] WebAuthn passkey registration + authentication (password fallback preserved); invite acceptance flow; Freighter connect chip; route guards with `?next=` return; dispute room + templates pages; public pages; admin environment view; reduced-motion + haptics preference; a11y fixes.
+
+### Infrastructure (env-gated, in-process fallbacks)
+- [x] `docker-compose.yml` (Postgres :5433, Redis, NATS, Temporal) + generated `prisma/schema.postgres.prisma`.
+- [x] Redis-backed rate limiter (`REDIS_URL`), NATS JetStream outbox relay (`NATS_URL`), `apps/worker` Temporal loops (confirmation polling, outbox relay), OpenTelemetry/Sentry instrumentation (`OTEL_*`/`SENTRY_DSN`, optional packages).
+- [x] Oracle/ERP/logistics adapters implemented as env-gated REST consumers behind `callAdapter`.
+
+### Verification (this update)
+- [x] `tsc --noEmit` clean (app, worker, paid-api); `npm run verify:deployment` passes both executor modes.
+- [x] 42/42 vitest tests pass (run sequentially — shared SQLite; parallel heavy suites can time out on slow machines).
+- [x] Playwright E2E 8/8 (Chromium): sign-in, wrong-password, route guards, next-param return, agreement/settlement/dispute workspaces.
+- [x] Load smoke (`scripts/load-smoke.mjs`): 100 public-endpoint requests.
+- [x] Clean-room rehearsal: fresh copy → `npm ci` → env from `.env.example` → `db push` → seed → production build → demo (see `docs/DEPLOYMENT-EVIDENCE.md` clean-room run).
 
 
 ---
@@ -118,8 +145,10 @@ Status: **2026-12-15** (build period day 1). This ledger is maintained honestly 
 
 ```bash
 npm run build          # production build
-npm test               # 22 adversarial/domain tests
+npm test               # 42 adversarial/domain tests (run sequentially)
+npx playwright test    # 8 E2E smoke tests (seeded DB, :3100)
 npm run db:seed        # demo ecosystem (friendbot-funded testnet accounts)
 npm run demo           # full journey with real txs → docs/DEPLOYMENT-EVIDENCE.md
+npm run verify:deployment
 curl localhost:3000/api/v1/public/health | jq .data.status   # "operational"
 ```

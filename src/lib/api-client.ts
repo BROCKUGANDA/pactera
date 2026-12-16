@@ -15,11 +15,20 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    throw new ApiError("OFFLINE", "You are offline — this change was not sent");
+  }
+  let res: Response;
+  try {
+    res = await fetch(path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-    credentials: "same-origin",
-  });
+      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      credentials: "same-origin",
+    });
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw new ApiError("OFFLINE", "Network unavailable — this change was not sent");
+  }
   const json = (await res.json().catch(() => ({}))) as {
     data?: T;
     error?: { code: string; message: string; details?: unknown };

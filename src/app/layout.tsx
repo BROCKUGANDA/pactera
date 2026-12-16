@@ -41,10 +41,13 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
+const themeInitScript = `try{var s=JSON.parse(localStorage.getItem("pacterra-shell")||"{}");var t=s.state&&s.state.theme;if(t!=="dark"&&t!=="light"){t=window.matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";}document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme="dark";}`;
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="dark" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <body className={`${spaceGrotesk.variable} ${inter.variable} ${plexMono.variable}`}>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <Providers>{children}</Providers>
       </body>
     </html>

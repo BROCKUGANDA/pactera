@@ -107,6 +107,7 @@ export default function ProofPage() {
       </div>
       <div className="grid xl:grid-cols-3 gap-4">
         <div className="xl:col-span-2 flex flex-col gap-3">
+          {bundles.error && <ErrorNote message="Proof bundles failed to load" detail={bundles.error.message} />}
           {bundles.isLoading && <Skeleton h={160} />}
           {bundles.data?.bundles.length === 0 && (
             <EmptyState glyph="proof" title="No proof bundles yet" detail="Evidence is submitted against agreement obligations from the agreement workspace." />

@@ -12,7 +12,7 @@ Scope: the shipped system (Next.js application + API + SQLite/Postgres + Stellar
 | Sessions | opaque random tokens; only sha256 hashes stored | HIGH |
 | Audit chain | append-only hash-chained rows | HIGH (integrity) |
 | Evidence content hashes + signatures | DB + registry contract | MEDIUM (integrity + provenance) |
-| API credentials / webhook secrets | hashed at rest / secret column | HIGH |
+| API credentials / webhook secrets | hashed at rest (webhook signing secrets disclosed once at creation) | HIGH |
 | Commercial data (agreements, quotes) | DB, tenant-scoped | MEDIUM-HIGH |
 
 ## 2. Trust boundaries
@@ -28,7 +28,7 @@ Scope: the shipped system (Next.js application + API + SQLite/Postgres + Stellar
 ### Authentication & sessions
 - **Credential stuffing / brute force** — bcrypt cost 12; sign-in rate limited (20/min/IP); opaque session tokens (32 bytes base64url), stored hashed, 14-day expiry.
 - **Session theft** — httpOnly, SameSite=Lax cookies; `secure` in HTTPS deployments; no token in localStorage.
-- **Residual:** no passkeys yet (Smart Account Kit deferred pending audit status); no 2FA. Both are roadmap items, honestly declared.
+- **Residual:** WebAuthn passkeys shipped (registration + authentication, password fallback); Smart Account Kit deferred pending its public audit. No 2FA beyond passkeys yet.
 
 ### Authorization & tenant isolation
 - **Cross-tenant read/write** — every authenticated request passes `authorizeForOrg`; every domain query is org-scoped; agreement access checks buyer/supplier/verifier/admin membership. Tested adversarially (`tests/security.test.ts`).
@@ -41,12 +41,12 @@ Scope: the shipped system (Next.js application + API + SQLite/Postgres + Stellar
 - **Precision loss** — amounts are digit-string minor units; BigInt arithmetic; `toMinor` rejects over-precision input rather than truncating (tested).
 - **Insufficient funds** — pre-flight balance check before submission; failure recorded as FAILED with reason, recoverable.
 - **Unauthorized refund/release** — approval records required, decided by human roles (OWNER/ADMIN/BUYER); dispute resolutions route approvals to the paying org. Tested.
-- **Residual:** the active rail is a custodial escrow (platform-held testnet keys). This is a deliberate pre-contract design, labeled in-product. The Soroban vault moves custody on-chain once deployed.
+- **Residual:** both rails are testnet-only. The native rail uses platform-held testnet keys (labeled in-product). The Soroban vault (deployed on testnet, unaudited) moves custody on-chain, but release/refund calls are still operator-signed by the contract admin key — production custody (delegated smart-account signing / external custody) remains future work.
 
 ### Agents (AgentOS)
 - **Prompt injection / tool escalation** — agents hold no API authority: agent policy evaluation is deterministic server code, not LLM behavior. Out-of-policy operations are blocked even when amounts would trigger human-approval escalation (order matters, tested). Agents cannot call approval decisions (RBAC requires USER role context).
 - **Self-modification** — policy updates are RBAC-guarded to human roles; the API rejects agent-context mutations with `POLICY_DENIED`.
-- **Residual:** agent execution in this build is policy simulation + record-keeping; live autonomous negotiation loops need an LLM runtime which would sit strictly behind this same gate.
+- **Residual:** agents execute real policy-gated purchases (`paid_api.purchase` settles on testnet) but there is no LLM runtime in this build — triggers are API/human-initiated; any future LLM sits strictly behind this same deterministic gate.
 
 ### Webhooks & integrations
 - **Replay/forgery** — `X-PACTERRA-Signature: t=<ts>,v1=HMAC(secret, ts.body)`; HTTPS-only endpoints; bounded attempts (≤5) then dead-letter.
@@ -57,13 +57,13 @@ Scope: the shipped system (Next.js application + API + SQLite/Postgres + Stellar
 - **Unauthorized release** — caller must be admin; obligation must be Authorized; no dispute hold; single-use authorization bound to (agreement, obligation, amount); tested adversarially in `contracts/*/src/test.rs`.
 - **Overflow** — checked arithmetic helpers in `common`; no unchecked adds on balances.
 - **Fee abuse** — FeeRouter hard-caps fees at 1000 bps; `set_fee_bps` refuses higher values.
-- **Residual:** contracts are UNAUDITED source; CI must run `cargo test` (no toolchain existed in the authoring environment — documented honestly); testnet-only until independent review.
+- **Residual:** contracts are compiled, `cargo test`-green and deployed on Stellar testnet, but UNAUDITED; testnet-only until independent review. The ops signer key is the residual trust root.
 
 ### Infrastructure
 - **SQL injection** — Prisma parameterized queries exclusively; no raw string SQL (`$executeRawUnsafe` used only with constant strings in tests).
 - **XSS** — React escaping everywhere; no `dangerouslySetInnerHTML` in the codebase.
 - **CSRF** — SameSite=Lax cookies + JSON-only POST bodies with `Content-Type: application/json` (cross-origin form posts cannot set this header); state-changing routes require the session cookie.
-- **Rate abuse** — sliding-window limiter per IP+route (global 900/min, auth 20/min, settlement 30/min). Redis-backed bucket at the gateway replaces it in production (same interface).
+- **Rate abuse** — sliding-window limiter per IP+route (global 900/min, auth 20/min, settlement 30/min). A Redis-backed limiter implements the same interface and activates via `REDIS_URL`; the in-process limiter remains the default.
 - **Key compromise** — keys encrypted at rest; decryption only in-memory per process; DevVault rows carry `[TESTNET ONLY]` markers; production must move to delegated smart-account signing or external custody.
 
 ## 4. Data protection

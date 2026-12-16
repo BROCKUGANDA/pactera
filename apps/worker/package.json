@@ -1,0 +1,27 @@
+{
+  "name": "pacterra-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "PACTERRA Temporal worker — webhook dispatch loop + settlement confirmation polling loop (durable schedules over HTTP activities).",
+  "scripts": {
+    "dev": "tsx src/worker.ts",
+    "start": "tsx src/worker.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@temporalio/activity": "^1.11.0",
+    "@temporalio/client": "^1.11.0",
+    "@temporalio/worker": "^1.11.0",
+    "@temporalio/workflow": "^1.11.0",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.12.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

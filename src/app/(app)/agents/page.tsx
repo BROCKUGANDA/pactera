@@ -84,6 +84,17 @@ export default function AgentsPage() {
     onError: (e) => toast("err", "Status change failed", (e as ApiError).message),
   });
 
+  const executePaid = useMutation({
+    mutationFn: (v: { id: string; kind: "x402" | "mpp-charge" }) =>
+      api.post<{ txHash: string }>(`/api/v1/agents/${v.id}/execute`, { kind: v.kind }),
+    onSuccess: (r, v) => {
+      toast("ok", `${v.kind} purchase settled`, r.txHash);
+      qc.invalidateQueries({ queryKey: ["agents"] });
+      qc.invalidateQueries({ queryKey: ["agent-executions"] });
+    },
+    onError: (e) => toast("err", "Paid purchase failed", (e as ApiError).message),
+  });
+
   const decide = useMutation({
     mutationFn: (v: { approvalId: string; decision: "APPROVED" | "REJECTED" }) => api.post("/api/v1/approvals", v),
     onSuccess: (r) => {
@@ -135,6 +146,7 @@ export default function AgentsPage() {
         </div>
       )}
 
+      {agents.error && <ErrorNote message="Agents failed to load" detail={agents.error.message} />}
       {agents.isLoading && <Skeleton h={200} />}
       {agents.data?.agents.length === 0 && (
         <EmptyState glyph="agent" title="No agents registered" detail="Register an agent with explicit permissions, budgets and approval thresholds. Its authority can never exceed its policy." />
@@ -202,6 +214,12 @@ export default function AgentsPage() {
                   )}
                   {agent.status === "SUSPENDED" && (
                     <Button size="sm" glyph="check" loading={toggleStatus.isPending} onClick={() => toggleStatus.mutate({ id: agent.id, action: "resume" })}>Resume</Button>
+                  )}
+                  {agent.status === "ACTIVE" && (
+                    <>
+                      <Button size="sm" variant="gold" glyph="settlement" loading={executePaid.isPending} onClick={() => executePaid.mutate({ id: agent.id, kind: "x402" })}>Buy data · x402 $0.05</Button>
+                      <Button size="sm" variant="ghost" glyph="pulse" loading={executePaid.isPending} onClick={() => executePaid.mutate({ id: agent.id, kind: "mpp-charge" })}>Buy data · MPP $0.001</Button>
+                    </>
                   )}
                   <Button size="sm" variant="danger" glyph="lock" loading={revoke.isPending} onClick={() => revoke.mutate(agent.id)}>Revoke agent</Button>
                 </div>

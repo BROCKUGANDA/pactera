@@ -1,0 +1,50 @@
+# PACTERRA production-grade local infra (all bound to localhost).
+# Start: docker compose -f infra/docker-compose.yml up -d
+# Then set DATABASE_URL / REDIS_URL / NATS_URL in .env (see docs/ENVIRONMENT.md).
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: pactera
+      POSTGRES_PASSWORD: pactera-dev-only
+      POSTGRES_DB: pactera
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pactera-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pactera -d pactera"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - pactera-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  nats:
+    image: nats:2.10
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    volumes:
+      - pactera-nats:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pactera-postgres:
+  pactera-redis:
+  pactera-nats:

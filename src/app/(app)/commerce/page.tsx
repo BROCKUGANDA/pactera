@@ -125,6 +125,7 @@ export default function CommercePage() {
         <Stat label="Awards issued" value={String(stats.data?.awarded ?? 0)} glyph="order" accent="plasma" detail="Purchase orders" />
       </div>
 
+      {requests.error && <ErrorNote message="Procurement failed to load" detail={requests.error.message} />}
       {requests.isLoading && <Skeleton h={180} />}
       {requests.data?.requests.length === 0 && (
         <EmptyState

@@ -2,8 +2,8 @@
 
 // UI primitives — Orbital Atlas design system. Accessible, typed, motion-aware.
 
-import React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useId } from "react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Glyph, GlyphName } from "@/components/glyphs";
 
 // ── Button ────────────────────────────────────────────────────────────────────
@@ -34,13 +34,13 @@ export function Button({
   const variants: Record<ButtonVariant, string> = {
     primary:
       "text-[#141007] bg-gradient-to-r from-[#E88A5C] to-[#58D9A0] hover:brightness-110 shadow-[0_4px_18px_-6px_rgba(232,138,92,0.55)] active:scale-[0.98]",
-    ghost: "text-[#C8CCBB] border border-[rgba(151,161,139,0.22)] hover:text-[#F5F2E8] hover:border-[rgba(232,138,92,0.4)] hover:bg-[rgba(232,138,92,0.05)]",
+    ghost: "text-[var(--color-ink-med)] border border-[rgba(151,161,139,0.22)] hover:text-[var(--color-ink-hi)] hover:border-[rgba(232,138,92,0.4)] hover:bg-[rgba(232,138,92,0.05)]",
     danger: "text-[#E4656F] border border-[rgba(228,101,111,0.35)] hover:bg-[rgba(228,101,111,0.1)]",
-    subtle: "text-[#C8CCBB] bg-[rgba(26,34,20,0.6)] hover:bg-[rgba(41,51,31,0.8)] hover:text-[#F5F2E8]",
+    subtle: "text-[var(--color-ink-med)] bg-[rgba(26,34,20,0.6)] hover:bg-[rgba(41,51,31,0.8)] hover:text-[var(--color-ink-hi)]",
     gold: "text-[#1A1206] bg-gradient-to-r from-[#DCB264] to-[#DFA84E] hover:brightness-105 active:scale-[0.98]",
   };
   return (
-    <button type={type} disabled={disabled || loading} onClick={onClick} className={`${base} ${sizes[size]} ${variants[variant]} ${className ?? ""}`}>
+    <button type={type} disabled={disabled || loading} onClick={onClick} aria-busy={loading || undefined} className={`${base} ${sizes[size]} ${variants[variant]} ${className ?? ""}`}>
       {loading ? (
         <span className="w-3.5 h-3.5 rounded-full border-2 border-current border-t-transparent animate-spin" />
       ) : glyph ? (
@@ -135,12 +135,28 @@ export function Field({
   hint?: string;
   children: React.ReactNode;
 }) {
+  const generatedId = useId();
+  const hintId = `${generatedId}-hint`;
+  const errorId = `${generatedId}-error`;
+  let control = children;
+  let controlId = generatedId;
+  if (React.isValidElement(children)) {
+    // Named const: the child is one of our Input/Textarea/Select controls,
+    // whose props are HTML attributes — the cast names that known shape.
+    const childElement = children as React.ReactElement<{ id?: string }>;
+    controlId = childElement.props.id ?? generatedId;
+    control = React.cloneElement(childElement, {
+      id: controlId,
+      "aria-describedby": error ? errorId : hint ? hintId : undefined,
+      "aria-invalid": error ? true : undefined,
+    } as Partial<{ id: string }>);
+  }
   return (
     <div>
-      <label className="field-label">{label}</label>
-      {children}
-      {hint && !error && <p className="mt-1 text-[11.5px] text-[#6E7A62]">{hint}</p>}
-      {error && <p className="mt-1 text-[11.5px] text-[#E4656F]">{error}</p>}
+      <label htmlFor={controlId} className="field-label">{label}</label>
+      {control}
+      {hint && !error && <p id={hintId} className="mt-1 text-[11.5px] text-[#97A18B]">{hint}</p>}
+      {error && <p id={errorId} role="alert" className="mt-1 text-[11.5px] text-[#E4656F]">{error}</p>}
     </div>
   );
 }
@@ -196,7 +212,7 @@ export function Stat({
         {value}
         {unit && <span className="text-[12px] font-medium text-[#97A18B] ml-1">{unit}</span>}
       </div>
-      {detail && <p className="text-[11.5px] text-[#6E7A62] leading-snug">{detail}</p>}
+      {detail && <p className="text-[11.5px] text-[#97A18B] leading-snug">{detail}</p>}
     </div>
   );
 }
@@ -206,10 +222,10 @@ export function Stat({
 export function EmptyState({ glyph = "orbit", title, detail, action }: { glyph?: GlyphName; title: string; detail?: string; action?: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center py-14 text-center gap-3">
-      <span className="text-[#6E7A62]"><Glyph name={glyph} size={40} strokeWidth={1.2} /></span>
+      <span className="text-[#97A18B]"><Glyph name={glyph} size={40} strokeWidth={1.2} /></span>
       <div>
         <p className="font-display text-[15px] font-semibold text-[#C8CCBB]">{title}</p>
-        {detail && <p className="text-[12.5px] text-[#6E7A62] mt-1 max-w-sm">{detail}</p>}
+        {detail && <p className="text-[12.5px] text-[#97A18B] mt-1 max-w-sm">{detail}</p>}
       </div>
       {action}
     </div>
@@ -217,12 +233,12 @@ export function EmptyState({ glyph = "orbit", title, detail, action }: { glyph?:
 }
 
 export function Skeleton({ h = 60 }: { h?: number }) {
-  return <div className="skeleton" style={{ height: h }} />;
+  return <div className="skeleton" role="status" aria-label="Loading" aria-busy="true" style={{ height: h }} />;
 }
 
 export function ErrorNote({ message, detail }: { message: string; detail?: string }) {
   return (
-    <div className="rounded-[10px] border border-[rgba(228,101,111,0.3)] bg-[rgba(228,101,111,0.06)] px-4 py-3 text-[12.5px] text-[#EE9BA3]">
+    <div role="alert" className="rounded-[10px] border border-[rgba(228,101,111,0.3)] bg-[rgba(228,101,111,0.06)] px-4 py-3 text-[12.5px] text-[#EE9BA3]">
       <span className="font-semibold">{message}</span>
       {detail && <p className="mt-1 text-[#E4656F]">{detail}</p>}
     </div>
@@ -231,7 +247,7 @@ export function ErrorNote({ message, detail }: { message: string; detail?: strin
 
 export function OkNote({ message }: { message: string }) {
   return (
-    <div className="rounded-[10px] border border-[rgba(98,199,149,0.3)] bg-[rgba(98,199,149,0.06)] px-4 py-3 text-[12.5px] text-[#8FDCC0]">
+    <div role="status" className="rounded-[10px] border border-[rgba(98,199,149,0.3)] bg-[rgba(98,199,149,0.06)] px-4 py-3 text-[12.5px] text-[#8FDCC0]">
       {message}
     </div>
   );
@@ -280,6 +296,7 @@ export function Dialog({
   children: React.ReactNode;
   wide?: boolean;
 }) {
+  const reduce = useReducedMotion();
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -295,10 +312,10 @@ export function Dialog({
             <DialogPrimitive.Content asChild forceMount>
               <motion.div
                 className={`fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[min(94vw,${wide ? "760px" : "520px"})] max-h-[88vh] overflow-y-auto panel panel-glow p-6`}
-                initial={{ opacity: 0, scale: 0.96, y: 8 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.97, y: 4 }}
-                transition={{ type: "spring", stiffness: 380, damping: 30 }}
+                initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: 8 }}
+                animate={reduce ? { opacity: 1 } : { opacity: 1, scale: 1, y: 0 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.97, y: 4 }}
+                transition={reduce ? { duration: 0.15 } : { type: "spring", stiffness: 380, damping: 30 }}
               >
                 <div className="flex items-start justify-between gap-4 mb-4">
                   <div>
@@ -326,24 +343,34 @@ export function Dialog({
 export type ToastData = { id: string; kind: "ok" | "err" | "info"; message: string; detail?: string };
 
 export function ToastStack({ toasts, onDismiss }: { toasts: ToastData[]; onDismiss: (id: string) => void }) {
+  const reduce = useReducedMotion();
   return (
-    <div className="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 w-[min(92vw,420px)]">
+    <div role="status" aria-live="polite" className="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 w-[min(92vw,420px)]">
       <AnimatePresence>
         {toasts.map((t) => (
           <motion.div
             key={t.id}
             layout
-            initial={{ opacity: 0, x: 40 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 40 }}
-            transition={{ type: "spring", stiffness: 420, damping: 32 }}
-            className={`panel px-4 py-3 cursor-pointer border-l-2 ${
+            initial={reduce ? { opacity: 0 } : { opacity: 0, x: 40 }}
+            animate={reduce ? { opacity: 1 } : { opacity: 1, x: 0 }}
+            exit={reduce ? { opacity: 0 } : { opacity: 0, x: 40 }}
+            transition={reduce ? { duration: 0.12 } : { type: "spring", stiffness: 420, damping: 32 }}
+            className={`panel px-4 py-3 border-l-2 flex items-start gap-3 ${
               t.kind === "ok" ? "border-l-[#62C795]" : t.kind === "err" ? "border-l-[#E4656F]" : "border-l-[#82AEDC]"
             }`}
-            onClick={() => onDismiss(t.id)}
           >
-            <p className="text-[13px] font-medium text-[#F5F2E8]">{t.message}</p>
-            {t.detail && <p className="text-[12px] text-[#97A18B] mt-0.5 whitespace-pre-wrap">{t.detail}</p>}
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-medium text-[#F5F2E8]">{t.message}</p>
+              {t.detail && <p className="text-[12px] text-[#97A18B] mt-0.5 whitespace-pre-wrap">{t.detail}</p>}
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss notification"
+              onClick={() => onDismiss(t.id)}
+              className="shrink-0 text-[#97A18B] hover:text-[#F5F2E8] transition-colors"
+            >
+              <Glyph name="close" size={14} />
+            </button>
           </motion.div>
         ))}
       </AnimatePresence>
@@ -362,11 +389,12 @@ export function PageHeader({
   actions?: React.ReactNode;
   breadcrumb?: string;
 }) {
+  const reduce = useReducedMotion();
   return (
     <motion.header
-      initial={{ opacity: 0, y: -8 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+      initial={reduce ? { opacity: 0 } : { opacity: 0, y: -8 }}
+      animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0 }}
+      transition={{ duration: reduce ? 0.12 : 0.28, ease: [0.22, 1, 0.36, 1] }}
       className="flex flex-wrap items-end justify-between gap-4 mb-6"
     >
       <div className="flex items-center gap-4">
@@ -399,11 +427,12 @@ export const riseItem = {
 };
 
 export function Rise({ children, className, i = 0 }: { children: React.ReactNode; className?: string; i?: number }) {
+  const reduce = useReducedMotion();
   return (
     <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.32, delay: i * 0.045, ease: [0.22, 1, 0.36, 1] }}
+      initial={reduce ? { opacity: 0 } : { opacity: 0, y: 12 }}
+      animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0 }}
+      transition={{ duration: reduce ? 0.12 : 0.32, delay: reduce ? 0 : i * 0.045, ease: [0.22, 1, 0.36, 1] }}
       className={className}
     >
       {children}

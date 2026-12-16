@@ -9,7 +9,7 @@ import { useRouter } from "next/navigation";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
-import { PageHeader, Skeleton, EmptyState, Button, Panel, Dialog } from "@/components/ui";
+import { PageHeader, Skeleton, EmptyState, Button, Panel, Dialog, ErrorNote } from "@/components/ui";
 import { OrbitalAgreementCard } from "@/components/widgets";
 import { Countdown } from "@/components/bits";
 import { Glyph, GlyphName } from "@/components/glyphs";
@@ -35,7 +35,7 @@ const TEMPLATES: { key: string; name: string; glyph: GlyphName; summary: string;
 export default function AgreementsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { data, isLoading } = useQuery<{ agreements: AgreementRow[] }>({
+  const { data, isLoading, error } = useQuery<{ agreements: AgreementRow[] }>({
     queryKey: ["agreements"],
     queryFn: () => api.get("/api/v1/agreements"),
   });
@@ -112,6 +112,7 @@ export default function AgreementsPage() {
         ))}
       </div>
 
+      {error && <ErrorNote message="Agreements failed to load" detail={error.message} />}
       {isLoading && <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">{[...Array(3)].map((_, i) => <Skeleton key={i} h={210} />)}</div>}
       {!isLoading && filtered.length === 0 && (
         <EmptyState
