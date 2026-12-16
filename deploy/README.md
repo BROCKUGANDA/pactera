@@ -49,9 +49,19 @@ after repeated settlements.
 
 Deployed testnet contract IDs are prefilled in `.env.example`. The soroban
 executor additionally needs the contract-admin (operator) secret in DevVault
-under ref `soroban-operator` — it is **not** created by `db:seed`. Until that
-key is provisioned (testnet-only custody decision), keep
-`SETTLEMENT_EXECUTOR=native-escrow`, which is fully functional after seeding.
+under ref `soroban-operator` — it is **not** created by `db:seed`. Provision
+it machine-to-machine (secret never printed or logged):
+
+```bash
+~/.stellar-cli/stellar.exe keys secret pacterra-operator | \
+  ssh <vps> 'OPSECRET=$(cat); cd pactera/deploy && \
+  docker compose exec -T -e STELLAR_OPERATOR_SECRET="$OPSECRET" app \
+  npx tsx scripts/store-operator-key.ts'
+```
+
+Then set `SETTLEMENT_EXECUTOR=soroban` + `PACTERRA_WASM_DIR=/app/contracts/wasm`
+in `deploy/.env` and recreate `app`. (Live on the Hetzner deployment since
+2026-12-16; `npm run demo` inside the app container verifies the full rail.)
 
 ## Updates
 
