@@ -12,6 +12,7 @@ db/*.db
 db/*.db-journal
 target/
 *.wasm
+!contracts/wasm/*.wasm
 .DS_Store
 prisma/db/*.db
 *.db-journal
