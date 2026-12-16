@@ -66,7 +66,10 @@ async function main() {
   await new Promise((resolve) => setTimeout(resolve, 3000));
 
   console.log("Adding USDC trustlines…");
-  if (recipientFromEnv) {
+  // Add the recipient trustline whenever we hold its secret: fresh keypair
+  // (first run) or secret persisted in env. Skip only when env carries a
+  // public-only recipient whose secret is unknown (rerun case).
+  if (recipient.publicKey() === recipientPublic) {
     await addUsdcTrustline(recipient);
   }
   await addUsdcTrustline(payer);
