@@ -17,7 +17,9 @@ license = "Apache-2.0"
 authors = ["PACTERRA Engineering"]
 
 [workspace.dependencies]
-soroban-sdk = "30.0.0"
+# `alloc` registers the bump-pointer global allocator required by the
+# wasm32v1-none (no_std) target; it is inert on host/test builds.
+soroban-sdk = { version = "30.0.0", features = ["alloc"] }
 
 [profile.release]
 opt-level = "z"

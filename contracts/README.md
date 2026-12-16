@@ -12,7 +12,7 @@ claims — every money-moving path is gated by the Authorization Policy.
 | `obligation_controller` | On-chain obligation state machine + dependency DAG | `register_obligations`, `submit_evidence`, `verify`, `dispute`, `resolve_dispute` |
 | `evidence_registry` | SHA-256 content-hash anchors with issuer + revocation | `anchor`, `revoke`, `get_anchor`, `count` |
 | `authorization_policy` | The financial authority gate (single-use authorizations) | `record_authorization`, `consume_authorization`, `revoke` |
-| `fee_router` | Transparent, capped settlement fee split | `set_fee_bps` (≤10%), `split` |
+| `fee_router` | Transparent, capped settlement fee split | `set_fee_bps` (≤10%, timelocked), `quote_split` |
 
 ## Authorization model
 
@@ -36,25 +36,48 @@ the obligation to `Released`, and the state gate requires exactly `Authorized`.
 
 ```
 # Rust (stable) + wasm target
-rustup target add wasm32-unknown-unknown
+rustup target add wasm32v1-none
 # Stellar CLI 30.x (https://developers.stellar.org/docs/tools/cli/stellar-cli)
 stellar --version   # 30.0.1 used as the reference baseline
 ```
 
 ## Build
 
+Cross-contract imports read the tier-(i) wasms at compile time, so contracts
+must build in dependency order — use the scripts (they also install the wasm
+target if missing):
+
 ```
-cd contracts
-cargo build --release
-# wasm artifacts land in target/wasm32-unknown-unknown/release/*.wasm
+# Windows (PowerShell)          # POSIX
+./build.ps1                     ./build.sh
+```
+
+which run, in order:
+
+```
+# (i) leaf contracts
+cargo build --release --target wasm32v1-none \
+  -p pacterra-agreement-registry -p pacterra-authorization-policy -p pacterra-fee-router
+# (ii) imports registry wasm
+cargo build --release --target wasm32v1-none \
+  -p pacterra-obligation-controller -p pacterra-evidence-registry
+# (iii) imports registry+policy+controller+fee wasms
+cargo build --release --target wasm32v1-none \
+  -p pacterra-escrow-vault
+# wasm artifacts land in target/wasm32v1-none/release/pacterra_*.wasm
 ```
 
 ## Test
 
 ```
 cd contracts
+./build.ps1   # tier (ii)/(iii) tests import the wasms — build first
 cargo test
 ```
+
+All persistent entries are written with `extend_ttl(key, 100_000, 500_000)`;
+if an entry is ever archived after expiry, restore it (`stellar contract
+restore`) before extending — the deploy runbook below keeps entries warm.
 
 The test suites cover: happy paths, unauthorized callers, double release,
 over-release, authorization replay, expired authorizations, dispute holds,
@@ -72,33 +95,31 @@ stellar network use --global pacterra-testnet
 # 2. Operator identity (platform settlement service — TESTNET ONLY)
 stellar keys generate --global pacterra-operator --fund
 
-# 3. Deploy in dependency order
-stellar contract deploy --wasm target/wasm32-unknown-unknown/release/pacterra_agreement_registry.wasm \
-  --pacterra-operator
-stellar contract deploy --wasm target/wasm32-unknown-unknown/release/pacterra_authorization_policy.wasm \
-  --pacterra-operator
-stellar contract deploy --wasm target/wasm32-unknown-unknown/release/pacterra_obligation_controller.wasm \
-  --pacterra-operator
-stellar contract deploy --wasm target/wasm32-unknown-unknown/release/pacterra_evidence_registry.wasm \
-  --pacterra-operator
-stellar contract deploy --wasm target/wasm32-unknown-unknown/release/pacterra_fee_router.wasm \
-  --pacterra-operator
-stellar contract deploy --wasm target/wasm32-unknown-unknown/release/pacterra_escrow_vault.wasm \
-  --pacterra-operator
+# 3. Build (tiered scripts above), then deploy each wasm. Deploy order does
+#    not matter for wiring, but initialize immediately after deploying each
+#    contract (the deploy→init gap is one invoke; treat the testnet operator
+#    key as disposable), then rotate admin to the operator account:
+#      stellar contract invoke --id <ID> -- set_admin --caller <OPERATOR> --new_admin <OPERATOR>
+for w in agreement_registry authorization_policy obligation_controller \
+         evidence_registry fee_router escrow_vault; do
+  stellar contract deploy --wasm "target/wasm32v1-none/release/pacterra_${w}.wasm" \
+    --pacterra-operator
+done
 
 # 4. Initialize (replace <REGISTRY> etc. with deployed ids; TREASURY is the
 #    platform fee destination)
 stellar contract invoke --id <REGISTRY> -- init --admin <OPERATOR>
 stellar contract invoke --id <POLICY>   -- init --admin <OPERATOR>
-stellar contract invoke --id <CONTROLLER> -- init --admin <OPERATOR> --registry_id <REGISTRY>
-stellar contract invoke --id <EVIDENCE> -- init --admin <OPERATOR>
+stellar contract invoke --id <CONTROLLER> -- init --admin <OPERATOR> --registry_id <REGISTRY> --policy_id <POLICY>
+stellar contract invoke --id <EVIDENCE> -- init --admin <OPERATOR> --registry_id <REGISTRY>
 stellar contract invoke --id <ROUTER>   -- init --admin <OPERATOR> --treasury <TREASURY>
 stellar contract invoke --id <VAULT>    -- init --admin <OPERATOR> \
   --token_id <NATIVE_SAC_OR_ASSET_CONTRACT> \
   --policy_id <POLICY> --registry_id <REGISTRY> \
   --controller_id <CONTROLLER> --fee_router_id <ROUTER>
 
-# 5. Disclose the fee (25 bps = 0.25%, the platform default)
+# 5. Disclose the fee (25 bps = 0.25%, the platform default). The rate is
+#    timelocked: it takes effect 1000 ledgers after scheduling.
 stellar contract invoke --id <ROUTER> -- set_fee_bps --caller <OPERATOR> --fee_bps 25
 ```
 
@@ -130,5 +151,5 @@ see the root README for the honest comparison.
 > **CI note:** this repository was authored without a Rust toolchain in the
 > build environment, so the suites were written against the documented
 > `soroban-sdk` 30.0.0 patterns and MUST be executed in CI
-> (`cargo test` on `stable` + `wasm32-unknown-unknown`). Any API drift between
+> (`cargo test` on `stable` + `wasm32v1-none`). Any API drift between
 > SDK minors will surface there — fix in the test fixtures first.

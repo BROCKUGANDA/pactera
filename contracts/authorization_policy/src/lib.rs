@@ -3,13 +3,17 @@
 //! THE HARD RULE of PACTERRA on-chain: money-moving functions in the escrow
 //! vault REQUIRE a recorded, unconsumed, unexpired authorization matching
 //! (agreement, obligation, amount). Authorizations are recorded ONLY by the
-//! platform admin (the off-chain human approval workflow). An AI agent — or
-//! any other caller — can never create one, consume one for the wrong amount,
+//! platform admin (the off-chain human approval workflow), and the named
+//! approver must sign the recording — an authorization cannot be fabricated
+//! by asserting someone else's identity in a field. An AI agent — or any
+//! other caller — can never create one, consume one for the wrong amount,
 //! or consume one twice.
 //!
 //! Authorization references are monotonically increasing u32 sequence numbers —
 //! opaque to callers, deterministic, and cheap to store and log.
 
+#![no_std]
+extern crate alloc;
 use pacterra_common::{AgreementId, ObligationKey, PacterraError, ReleaseAuthorization};
 use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Vec};
 
@@ -24,6 +28,10 @@ pub enum DataKey {
     NextSeq,
 }
 
+fn touch(env: &Env, key: &DataKey) {
+    env.storage().persistent().extend_ttl(key, 100_000, 500_000);
+}
+
 #[contract]
 pub struct AuthorizationPolicy;
 
@@ -35,13 +43,30 @@ impl AuthorizationPolicy {
         }
         admin.require_auth();
         env.storage().persistent().set(&DataKey::Admin, &admin);
+        touch(&env, &DataKey::Admin);
         env.storage().persistent().set(&DataKey::NextSeq, &1u32);
+        touch(&env, &DataKey::NextSeq);
+        env.events().publish(("initialized",), (admin.clone(),));
         env.events().publish(("policy_initialized",), (admin,));
         Ok(())
     }
 
-    /// Record a human-approved authorization. Admin-only. The approver is an
-    /// identified human principal recorded by the platform (never an agent).
+    /// Rotate the admin (current admin acts; the new admin must sign too).
+    pub fn set_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), PacterraError> {
+        let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
+        caller.require_auth();
+        if caller != admin {
+            return Err(PacterraError::Unauthorized);
+        }
+        new_admin.require_auth();
+        env.storage().persistent().set(&DataKey::Admin, &new_admin);
+        touch(&env, &DataKey::Admin);
+        env.events().publish(("admin_transferred",), (admin, new_admin));
+        Ok(())
+    }
+
+    /// Record a human-approved authorization. Admin-only, and the approver
+    /// must sign: the approver is a real signer, not an asserted field.
     pub fn record_authorization(
         env: Env,
         caller: Address,
@@ -56,6 +81,7 @@ impl AuthorizationPolicy {
         if caller != admin {
             return Err(PacterraError::Unauthorized);
         }
+        approver.require_auth();
         if amount <= 0 {
             return Err(PacterraError::InvalidAmount);
         }
@@ -64,7 +90,14 @@ impl AuthorizationPolicy {
         }
 
         let seq: u32 = env.storage().persistent().get(&DataKey::NextSeq).ok_or(PacterraError::NotInitialized)?;
-        env.storage().persistent().set(&DataKey::NextSeq, &(seq + 1));
+        let next = seq.checked_add(1).ok_or(PacterraError::Overflow)?;
+        let expiry = env
+            .ledger()
+            .sequence()
+            .checked_add(ttl_ledgers)
+            .ok_or(PacterraError::Overflow)?;
+        env.storage().persistent().set(&DataKey::NextSeq, &next);
+        touch(&env, &DataKey::NextSeq);
 
         let auth = ReleaseAuthorization {
             agreement_id,
@@ -72,10 +105,12 @@ impl AuthorizationPolicy {
             auth_ref: seq,
             approver,
             amount,
-            expiry_ledger: env.ledger().sequence() + ttl_ledgers,
+            expiry_ledger: expiry,
             consumed: false,
+            revoked: false,
         };
         env.storage().persistent().set(&DataKey::Authorization(seq), &auth);
+        touch(&env, &DataKey::Authorization(seq));
 
         let mut list: Vec<u32> = env
             .storage()
@@ -84,6 +119,7 @@ impl AuthorizationPolicy {
             .unwrap_or_else(|| Vec::new(&env));
         list.push_back(seq);
         env.storage().persistent().set(&DataKey::AgreementAuthorizations(agreement_id), &list);
+        touch(&env, &DataKey::AgreementAuthorizations(agreement_id));
 
         env.events().publish(("authorization_recorded",), (agreement_id, obligation_key, seq, amount));
         Ok(seq)
@@ -112,6 +148,9 @@ impl AuthorizationPolicy {
             .get(&DataKey::Authorization(auth_ref))
             .ok_or(PacterraError::NotFound)?;
 
+        if auth.revoked {
+            return Err(PacterraError::AuthorizationRevoked);
+        }
         if auth.consumed {
             return Err(PacterraError::AuthorizationConsumed);
         }
@@ -127,11 +166,14 @@ impl AuthorizationPolicy {
 
         auth.consumed = true;
         env.storage().persistent().set(&DataKey::Authorization(auth_ref), &auth);
+        touch(&env, &DataKey::Authorization(auth_ref));
         env.events().publish(("authorization_consumed",), (agreement_id, obligation_key, auth_ref));
         Ok(())
     }
 
-    /// Revoke an unconsumed authorization (admin-only) — e.g. when a dispute opens.
+    /// Revoke an unconsumed authorization (admin-only) — e.g. when a dispute
+    /// opens. Sets `revoked` only; `consumed` stays false so the two failure
+    /// classes remain distinguishable.
     pub fn revoke(env: Env, caller: Address, auth_ref: u32) -> Result<(), PacterraError> {
         let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
         caller.require_auth();
@@ -146,10 +188,31 @@ impl AuthorizationPolicy {
         if auth.consumed {
             return Err(PacterraError::AuthorizationConsumed);
         }
-        auth.consumed = true;
+        auth.revoked = true;
         env.storage().persistent().set(&DataKey::Authorization(auth_ref), &auth);
+        touch(&env, &DataKey::Authorization(auth_ref));
         env.events().publish(("authorization_revoked",), (auth_ref,));
         Ok(())
+    }
+
+    /// True when a recorded, unconsumed, unrevoked, unexpired authorization
+    /// exists for (agreement, obligation) — the controller's authorize gate.
+    /// Amount binding is enforced at consume time by the vault.
+    pub fn has_authorization(env: Env, agreement_id: AgreementId, obligation_key: ObligationKey) -> bool {
+        let list: Vec<u32> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::AgreementAuthorizations(agreement_id))
+            .unwrap_or_else(|| Vec::new(&env));
+        let now = env.ledger().sequence();
+        for auth_ref in list.iter() {
+            if let Some(auth) = env.storage().persistent().get::<DataKey, ReleaseAuthorization>(&DataKey::Authorization(auth_ref)) {
+                if auth.obligation_key == obligation_key && !auth.consumed && !auth.revoked && now <= auth.expiry_ledger {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn get_authorization(env: Env, auth_ref: u32) -> Result<ReleaseAuthorization, PacterraError> {

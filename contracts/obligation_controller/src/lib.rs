@@ -3,23 +3,26 @@
 //! Tracks milestone allocations, dependency DAGs (cycle-rejecting), evidence
 //! requirements hashes and state transitions that mirror the platform's formal
 //! specification:
-//!   Pending → Ready            (all dependencies Verified/Released/Cancelled)
-//!   Ready → EvidenceSubmitted  (supplier or verifier records a bundle)
+//!   Pending → Ready            (all dependencies Released or Cancelled)
+//!   Ready → EvidenceSubmitted  (supplier or admin records a bundle)
 //!   EvidenceSubmitted → Verified (buyer or verifier only)
-//!   Verified → Authorized      (with policy authorization; done by vault flow)
-//!   any of [EvidenceSubmitted, Verified, Authorized] → Disputed
-//!   Disputed → OnHold          (independent review)
+//!   Verified → Authorized      (admin, with a recorded policy authorization)
+//!   any non-terminal → Disputed; dispute on Authorized keeps the state and
+//!   sets the hold flag so the vault refuses with `DisputeHold`
 //!
-//! `is_held` is consulted by the escrow vault before every release.
+//! `is_held` is consulted by the escrow vault before every release/refund.
 
+#![no_std]
+extern crate alloc;
 use pacterra_common::{AgreementId, MilestoneState, ObligationKey, PacterraError};
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Map, String, Vec};
+use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, IntoVal, Map, String, TryFromVal, Val, Vec};
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DataKey {
     Admin,
     RegistryId,
+    PolicyId,
     /// (agreement, key) → Obligation
     Obligation(AgreementId, ObligationKey),
     /// (agreement) → Vec<key> registration order
@@ -40,23 +43,51 @@ pub struct Obligation {
     pub held: bool,
 }
 
+/// Maximum obligations per agreement (bounds registration/storage cost).
+pub const MAX_OBLIGATIONS: u32 = 100;
+
+fn touch(env: &Env, key: &DataKey) {
+    env.storage().persistent().extend_ttl(key, 100_000, 500_000);
+}
+
 #[contract]
 pub struct ObligationController;
 
 #[contractimpl]
 impl ObligationController {
-    pub fn init(env: Env, admin: Address, registry_id: Address) -> Result<(), PacterraError> {
+    pub fn init(env: Env, admin: Address, registry_id: Address, policy_id: Address) -> Result<(), PacterraError> {
         if env.storage().persistent().has(&DataKey::Admin) {
             return Err(PacterraError::AlreadyInitialized);
         }
         admin.require_auth();
         env.storage().persistent().set(&DataKey::Admin, &admin);
+        touch(&env, &DataKey::Admin);
         env.storage().persistent().set(&DataKey::RegistryId, &registry_id);
+        touch(&env, &DataKey::RegistryId);
+        env.storage().persistent().set(&DataKey::PolicyId, &policy_id);
+        touch(&env, &DataKey::PolicyId);
+        env.events().publish(("initialized",), (admin, registry_id, policy_id));
+        Ok(())
+    }
+
+    /// Rotate the admin (current admin acts; the new admin must sign too).
+    pub fn set_admin(env: Env, caller: Address, new_admin: Address) -> Result<(), PacterraError> {
+        let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
+        caller.require_auth();
+        if caller != admin {
+            return Err(PacterraError::Unauthorized);
+        }
+        new_admin.require_auth();
+        env.storage().persistent().set(&DataKey::Admin, &new_admin);
+        touch(&env, &DataKey::Admin);
+        env.events().publish(("admin_transferred",), (admin, new_admin));
         Ok(())
     }
 
     /// Register the obligation set for an agreement. Admin-only; the whole set
     /// is registered atomically so dependencies always resolve locally.
+    /// One set per agreement — re-registration is rejected rather than
+    /// silently overwriting live milestone state.
     pub fn register_obligations(
         env: Env,
         caller: Address,
@@ -68,12 +99,29 @@ impl ObligationController {
         if caller != admin {
             return Err(PacterraError::Unauthorized);
         }
+        if env.storage().persistent().has(&DataKey::Obligations(agreement_id)) {
+            return Err(PacterraError::AlreadyRegistered);
+        }
         if obligations.len() == 0 {
-            return Err(PacterraError::InvalidAmount);
+            return Err(PacterraError::InvalidObligation);
+        }
+        if obligations.len() > MAX_OBLIGATIONS {
+            return Err(PacterraError::TooManyObligations);
+        }
+        // Per-obligation validity + duplicate keys.
+        let mut seen: Vec<ObligationKey> = Vec::new(&env);
+        for o in obligations.iter() {
+            if o.key.len() == 0 || o.title.len() == 0 || o.allocation <= 0 {
+                return Err(PacterraError::InvalidObligation);
+            }
+            if seen.contains(&o.key) {
+                return Err(PacterraError::DuplicateObligation);
+            }
+            seen.push_back(o.key.clone());
         }
 
         // Dependency integrity: every dependency must exist in this set.
-        let keys: Vec<ObligationKey> = obligations.iter().map(|o| o.key.clone()).collect();
+        let keys = seen.clone();
         for o in obligations.iter() {
             for dep in o.dependencies.iter() {
                 if !keys.contains(&dep) {
@@ -81,7 +129,7 @@ impl ObligationController {
                 }
             }
         }
-        // Cycle rejection: DFS with visiting/done coloring.
+        // Cycle rejection: iterative DFS with visiting/done coloring.
         Self::assert_acyclic(&env, &obligations)?;
 
         let mut index: Vec<ObligationKey> = Vec::new(&env);
@@ -89,36 +137,46 @@ impl ObligationController {
             let mut rec = o.clone();
             rec.state = if o.dependencies.len() == 0 { MilestoneState::Ready } else { MilestoneState::Pending };
             rec.held = false;
-            env.storage().persistent().set(&DataKey::Obligation(agreement_id, o.key.clone()), &rec);
+            let dk = DataKey::Obligation(agreement_id, o.key.clone());
+            env.storage().persistent().set(&dk, &rec);
+            touch(&env, &dk);
             index.push_back(o.key.clone());
         }
         env.storage().persistent().set(&DataKey::Obligations(agreement_id), &index);
+        touch(&env, &DataKey::Obligations(agreement_id));
         env.events().publish(("obligations_registered",), (agreement_id, index.len()));
         Ok(())
     }
 
-    /// Advance Ready → EvidenceSubmitted. Supplier, verifier or admin.
+    /// Advance Ready → EvidenceSubmitted. Supplier or admin only — the buyer
+    /// (who verifies) and the verifier never submit their own evidence here.
     pub fn submit_evidence(env: Env, caller: Address, agreement_id: AgreementId, key: ObligationKey, bundle_ref: String) -> Result<(), PacterraError> {
-        Self::require_role(&env, &caller, agreement_id, &key, true)?;
+        let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
+        let agreement = agreement_of(&env, agreement_id)?;
+        caller.require_auth();
+        if caller != agreement.participants.supplier && caller != admin {
+            return Err(PacterraError::Unauthorized);
+        }
         let mut o = Self::get_obligation(env.clone(), agreement_id, key.clone())?;
-        if o.state != MilestoneState::Ready && o.state != MilestoneState::Pending {
+        if o.state != MilestoneState::Ready {
             return Err(PacterraError::InvalidState);
         }
         o.state = MilestoneState::EvidenceSubmitted;
-        env.storage().persistent().set(&DataKey::Obligation(agreement_id, key.clone()), &o);
+        let dk = DataKey::Obligation(agreement_id, key.clone());
+        env.storage().persistent().set(&dk, &o);
+        touch(&env, &dk);
         env.events().publish(("evidence_submitted",), (agreement_id, key, bundle_ref));
         Ok(())
     }
 
     /// Advance EvidenceSubmitted → Verified. Buyer or verifier ONLY — a
-    /// supplier can never verify its own work.
+    /// supplier can never verify its own work, and the platform admin is not
+    /// a verifier substitute.
     pub fn verify(env: Env, caller: Address, agreement_id: AgreementId, key: ObligationKey) -> Result<(), PacterraError> {
-        let registry_id: Address = env.storage().persistent().get(&DataKey::RegistryId).ok_or(PacterraError::NotInitialized)?;
-        let agreement = registry_get(&env, &registry_id, agreement_id)?;
+        let agreement = agreement_of(&env, agreement_id)?;
         caller.require_auth();
         let allowed = caller == agreement.participants.buyer
-            || agreement.participants.verifier.as_ref() == Some(&caller)
-            || caller == Self::admin_of(&env);
+            || agreement.participants.verifier.as_ref() == Some(&caller);
         if !allowed {
             return Err(PacterraError::Unauthorized);
         }
@@ -127,30 +185,44 @@ impl ObligationController {
             return Err(PacterraError::InvalidState);
         }
         o.state = MilestoneState::Verified;
-        env.storage().persistent().set(&DataKey::Obligation(agreement_id, key.clone()), &o);
-        Self::release_dependents(&env, agreement_id, &key);
+        let dk = DataKey::Obligation(agreement_id, key.clone());
+        env.storage().persistent().set(&dk, &o);
+        touch(&env, &dk);
+        Self::release_dependents(&env, agreement_id, &key, false);
         env.events().publish(("obligation_verified",), (agreement_id, key));
         Ok(())
     }
 
-    /// Mark Authorized (the vault flow does this before releasing).
+    /// Mark Authorized. Admin-only, from Verified, and only with a recorded,
+    /// unconsumed, unexpired policy authorization for this obligation.
     pub fn authorize(env: Env, caller: Address, agreement_id: AgreementId, key: ObligationKey) -> Result<(), PacterraError> {
         let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
         caller.require_auth();
         if caller != admin {
             return Err(PacterraError::Unauthorized);
         }
+        let policy_id: Address = env.storage().persistent().get(&DataKey::PolicyId).ok_or(PacterraError::NotInitialized)?;
+        let client = policy_contract::Client::new(&env, &policy_id);
+        match client.try_has_authorization(&agreement_id, &key) {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) | Ok(Err(_)) | Err(Err(_)) => return Err(PacterraError::AuthorizationRequired),
+            Err(Ok(e)) => return Err(contract_err(&env, e, PacterraError::AuthorizationRequired)),
+        }
         let mut o = Self::get_obligation(env.clone(), agreement_id, key.clone())?;
         if o.state != MilestoneState::Verified {
             return Err(PacterraError::InvalidState);
         }
         o.state = MilestoneState::Authorized;
-        env.storage().persistent().set(&DataKey::Obligation(agreement_id, key.clone()), &o);
+        let dk = DataKey::Obligation(agreement_id, key.clone());
+        env.storage().persistent().set(&dk, &o);
+        touch(&env, &dk);
         env.events().publish(("obligation_authorized",), (agreement_id, key));
         Ok(())
     }
 
-    /// Mark Released (the vault calls this after a successful transfer).
+    /// Mark Released (the vault calls this in the same transaction as the
+    /// token transfers, before them — atomicity makes a failed transfer
+    /// revert the state change too).
     pub fn mark_released(env: Env, caller: Address, agreement_id: AgreementId, key: ObligationKey) -> Result<(), PacterraError> {
         let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
         caller.require_auth();
@@ -162,28 +234,45 @@ impl ObligationController {
             return Err(PacterraError::InvalidState);
         }
         o.state = MilestoneState::Released;
-        env.storage().persistent().set(&DataKey::Obligation(agreement_id, key.clone()), &o);
-        Self::release_dependents(&env, agreement_id, &key);
+        let dk = DataKey::Obligation(agreement_id, key.clone());
+        env.storage().persistent().set(&dk, &o);
+        touch(&env, &dk);
+        Self::release_dependents(&env, agreement_id, &key, false);
         env.events().publish(("obligation_released",), (agreement_id, key));
         Ok(())
     }
 
-    /// Open a dispute — puts THIS obligation into Disputed; dependencies and
-    /// sibling obligations are untouched.
+    /// Open a dispute. On an Authorized obligation the state is KEPT (so the
+    /// vault's hold check, consulted before the state gate, can surface
+    /// `DisputeHold`); otherwise the obligation moves to Disputed.
     pub fn dispute(env: Env, caller: Address, agreement_id: AgreementId, key: ObligationKey, reason: String) -> Result<(), PacterraError> {
-        Self::require_role(&env, &caller, agreement_id, &key, true)?;
+        let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
+        let agreement = agreement_of(&env, agreement_id)?;
+        caller.require_auth();
+        let allowed = caller == agreement.participants.buyer
+            || caller == agreement.participants.supplier
+            || agreement.participants.verifier.as_ref() == Some(&caller)
+            || caller == admin;
+        if !allowed {
+            return Err(PacterraError::Unauthorized);
+        }
         let mut o = Self::get_obligation(env.clone(), agreement_id, key.clone())?;
         if matches!(o.state, MilestoneState::Released | MilestoneState::Cancelled) {
             return Err(PacterraError::InvalidState);
         }
-        o.state = MilestoneState::Disputed;
+        if o.state != MilestoneState::Authorized {
+            o.state = MilestoneState::Disputed;
+        }
         o.held = true;
-        env.storage().persistent().set(&DataKey::Obligation(agreement_id, key.clone()), &o);
+        let dk = DataKey::Obligation(agreement_id, key.clone());
+        env.storage().persistent().set(&dk, &o);
+        touch(&env, &dk);
         env.events().publish(("obligation_disputed",), (agreement_id, key, reason));
         Ok(())
     }
 
-    /// Under independent review.
+    /// Under independent review (Disputed only; an Authorized-held obligation
+    /// resolves directly).
     pub fn hold(env: Env, caller: Address, agreement_id: AgreementId, key: ObligationKey) -> Result<(), PacterraError> {
         let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
         caller.require_auth();
@@ -195,13 +284,17 @@ impl ObligationController {
             return Err(PacterraError::InvalidState);
         }
         o.state = MilestoneState::OnHold;
-        env.storage().persistent().set(&DataKey::Obligation(agreement_id, key.clone()), &o);
+        let dk = DataKey::Obligation(agreement_id, key.clone());
+        env.storage().persistent().set(&dk, &o);
+        touch(&env, &dk);
         env.events().publish(("obligation_hold",), (agreement_id, key));
         Ok(())
     }
 
-    /// Resolve a dispute: return to Verified (release may proceed) or
-    /// Cancelled (refund path).
+    /// Resolve a dispute (admin). Always clears the hold.
+    /// `to_verified=true` → Verified (re-authorization required before any
+    /// release); `false` → Cancelled, and dependents unblock (a cancelled
+    /// dependency is terminal-satisfied).
     pub fn resolve_dispute(env: Env, caller: Address, agreement_id: AgreementId, key: ObligationKey, to_verified: bool) -> Result<(), PacterraError> {
         let admin: Address = env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)?;
         caller.require_auth();
@@ -209,12 +302,19 @@ impl ObligationController {
             return Err(PacterraError::Unauthorized);
         }
         let mut o = Self::get_obligation(env.clone(), agreement_id, key.clone())?;
-        if o.state != MilestoneState::OnHold {
+        let resolvable = matches!(o.state, MilestoneState::Disputed | MilestoneState::OnHold)
+            || (o.state == MilestoneState::Authorized && o.held);
+        if !resolvable {
             return Err(PacterraError::InvalidState);
         }
         o.state = if to_verified { MilestoneState::Verified } else { MilestoneState::Cancelled };
         o.held = false;
-        env.storage().persistent().set(&DataKey::Obligation(agreement_id, key.clone()), &o);
+        let dk = DataKey::Obligation(agreement_id, key.clone());
+        env.storage().persistent().set(&dk, &o);
+        touch(&env, &dk);
+        if !to_verified {
+            Self::release_dependents(&env, agreement_id, &key, true);
+        }
         env.events().publish(("obligation_resolved",), (agreement_id, key, to_verified));
         Ok(())
     }
@@ -248,101 +348,117 @@ impl ObligationController {
         env.storage().persistent().get(&DataKey::Obligations(agreement_id)).ok_or(PacterraError::NotFound)
     }
 
+    pub fn admin(env: Env) -> Result<Address, PacterraError> {
+        env.storage().persistent().get(&DataKey::Admin).ok_or(PacterraError::NotInitialized)
+    }
+
     // ── internal ──────────────────────────────────────────────────────────
 
-    fn admin_of(env: &Env) -> Address {
-        env.storage().persistent().get(&DataKey::Admin).unwrap()
-    }
-
-    fn require_role(env: &Env, caller: &Address, agreement_id: AgreementId, key: &ObligationKey, _any: bool) -> Result<(), PacterraError> {
-        let registry_id: Address = env.storage().persistent().get(&DataKey::RegistryId).ok_or(PacterraError::NotInitialized)?;
-        let agreement = registry_get(env, &registry_id, agreement_id)?;
-        caller.require_auth();
-        let allowed = caller == agreement.participants.buyer
-            || caller == agreement.participants.supplier
-            || agreement.participants.verifier.as_ref() == Some(caller)
-            || caller == &Self::admin_of(env);
-        if !allowed {
-            return Err(PacterraError::Unauthorized);
-        }
-        let _ = key;
-        Ok(())
-    }
-
-    fn release_dependents(env: &Env, agreement_id: AgreementId, key: &ObligationKey) {
+    /// Advance Pending dependents whose dependencies are all terminal
+    /// (Released or Cancelled). Verified/Authorized do NOT satisfy.
+    fn release_dependents(env: &Env, agreement_id: AgreementId, key: &ObligationKey, by_cancellation: bool) {
         let index: Vec<ObligationKey> = env.storage().persistent().get(&DataKey::Obligations(agreement_id)).unwrap_or_else(|| Vec::new(env));
+        touch(env, &DataKey::Obligations(agreement_id));
         for dep_key in index.iter() {
             if let Ok(mut dep) = Self::get_obligation(env.clone(), agreement_id, dep_key.clone()) {
                 if dep.state == MilestoneState::Pending && dep.dependencies.contains(key) {
-                    // All deps settled?
                     let mut all = true;
                     for d in dep.dependencies.iter() {
                         if let Ok(d_o) = Self::get_obligation(env.clone(), agreement_id, d.clone()) {
-                            if !matches!(d_o.state, MilestoneState::Verified | MilestoneState::Authorized | MilestoneState::Released | MilestoneState::Cancelled) {
+                            if !matches!(d_o.state, MilestoneState::Released | MilestoneState::Cancelled) {
                                 all = false;
+                                break;
                             }
                         } else {
                             all = false;
+                            break;
                         }
                     }
                     if all {
                         dep.state = MilestoneState::Ready;
-                        env.storage().persistent().set(&DataKey::Obligation(agreement_id, dep_key.clone()), &dep);
-                        env.events().publish(("obligation_ready",), (agreement_id, dep_key.clone()));
+                        let dk = DataKey::Obligation(agreement_id, dep_key.clone());
+                        env.storage().persistent().set(&dk, &dep);
+                        touch(env, &dk);
+                        if by_cancellation {
+                            env.events().publish(("obligation_unblocked_by_cancellation",), (agreement_id, dep_key.clone(), key.clone()));
+                        } else {
+                            env.events().publish(("obligation_ready",), (agreement_id, dep_key.clone()));
+                        }
                     }
                 }
             }
         }
     }
 
+    /// Iterative DFS cycle check (explicit stack — no recursion-depth DoS).
+    /// color: absent = unvisited, 1 = visiting (on stack), 2 = done.
     fn assert_acyclic(env: &Env, obligations: &Vec<Obligation>) -> Result<(), PacterraError> {
         let mut deps_map: Map<ObligationKey, Vec<ObligationKey>> = Map::new(env);
         for o in obligations.iter() {
             deps_map.set(o.key.clone(), o.dependencies.clone());
         }
-        // color: 0 unvisited, 1 visiting, 2 done
         let mut color: Map<ObligationKey, u32> = Map::new(env);
-        let keys: Vec<ObligationKey> = obligations.iter().map(|o| o.key.clone()).collect();
-        for k in keys.iter() {
-            Self::dfs_visit(env, &k, &deps_map, &mut color)?;
+        for start in obligations.iter() {
+            let start_key = start.key.clone();
+            if color.get(start_key.clone()).unwrap_or(0) == 2 {
+                continue;
+            }
+            // Stack of (key, next dependency index).
+            let mut stack: Vec<(ObligationKey, u32)> = Vec::new(env);
+            color.set(start_key.clone(), 1);
+            stack.push_back((start_key, 0));
+            while !stack.is_empty() {
+                let top_idx = stack.len() - 1;
+                let (k, i) = stack.get(top_idx).unwrap();
+                let deps = deps_map.get(k.clone()).unwrap_or_else(|| Vec::new(env));
+                if i < deps.len() {
+                    // Advance the iterator position on the stack top.
+                    stack.set(top_idx, (k.clone(), i + 1));
+                    let d = deps.get(i).unwrap();
+                    match color.get(d.clone()).unwrap_or(0) {
+                        1 => return Err(PacterraError::CycleDetected),
+                        2 => {}
+                        _ => {
+                            color.set(d.clone(), 1);
+                            stack.push_back((d, 0));
+                        }
+                    }
+                } else {
+                    color.set(k.clone(), 2);
+                    stack.pop_back();
+                }
+            }
         }
         Ok(())
     }
+}
 
-    fn dfs_visit(
-        env: &Env,
-        key: &ObligationKey,
-        deps: &Map<ObligationKey, Vec<ObligationKey>>,
-        color: &mut Map<ObligationKey, u32>,
-    ) -> Result<(), PacterraError> {
-        let c = color.get(key.clone()).unwrap_or(0);
-        if c == 2 {
-            return Ok(());
-        }
-        if c == 1 {
-            return Err(PacterraError::CycleDetected);
-        }
-        color.set(key.clone(), 1);
-        for d in deps.get(key.clone()).unwrap_or_else(|| Vec::new(env)).iter() {
-            Self::dfs_visit(env, &d, deps, color)?;
-        }
-        color.set(key.clone(), 2);
-        Ok(())
+/// Convert an imported contract's typed error (a Soroban error code) back to
+/// the shared `PacterraError`, falling back when the code is not one of ours.
+fn contract_err<E: Into<soroban_sdk::Error>>(env: &Env, e: E, fallback: PacterraError) -> PacterraError {
+    let err: soroban_sdk::Error = e.into();
+    let v: Val = err.into_val(env);
+    PacterraError::try_from_val(env, &v).unwrap_or(fallback)
+}
+
+fn agreement_of(env: &Env, agreement_id: AgreementId) -> Result<registry_contract::Agreement, PacterraError> {
+    let registry_id: Address = env.storage().persistent().get(&DataKey::RegistryId).ok_or(PacterraError::NotInitialized)?;
+    let client = registry_contract::Client::new(env, &registry_id);
+    match client.try_get_agreement(&agreement_id) {
+        Ok(Ok(agreement)) => Ok(agreement),
+        Ok(Err(_)) => Err(PacterraError::NotFound),
+        Err(Ok(e)) => Err(contract_err(env, e, PacterraError::NotFound)),
+        Err(Err(_)) => Err(PacterraError::NotFound),
     }
 }
 
-fn registry_get(env: &Env, registry_id: &Address, agreement_id: AgreementId) -> Result<agreement_record, PacterraError> {
-    let client = registry_client::Client::new(env, registry_id);
-    client.get_agreement(&agreement_id).map_err(|_| PacterraError::NotFound)
+mod registry_contract {
+    soroban_sdk::contractimport!(file = "../target/wasm32v1-none/release/pacterra_agreement_registry.wasm");
 }
 
-mod registry_client {
-    soroban_sdk::contractimport!(file = "../agreement_registry/src/lib.rs");
+mod policy_contract {
+    soroban_sdk::contractimport!(file = "../target/wasm32v1-none/release/pacterra_authorization_policy.wasm");
 }
-
-// Import of the registry record type (path re-exported by contractimport).
-#[allow(unused_imports)]
-use registry_client::Agreement as agreement_record;
 
 #[cfg(test)]
 mod test;

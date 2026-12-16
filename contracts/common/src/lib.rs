@@ -5,7 +5,9 @@
 //! the financial-authorization gate that separates agent intelligence from
 //! settlement authority.
 
-use soroban_sdk::{contracterror, contracttype, String};
+#![no_std]
+extern crate alloc;
+use soroban_sdk::{contracterror, contracttype, Address, String};
 
 /// Agreement identifier as issued by the platform registry.
 pub type AgreementId = u32;
@@ -45,6 +47,9 @@ pub struct ReleaseAuthorization {
     /// Ledger number after which this authorization can no longer be consumed.
     pub expiry_ledger: u32,
     pub consumed: bool,
+    /// Revoked by the admin (e.g. on dispute) — distinct from `consumed` so a
+    /// revoked authorization surfaces `AuthorizationRevoked`, not a replay error.
+    pub revoked: bool,
 }
 
 /// Participant roles recorded for an agreement.
@@ -80,6 +85,12 @@ pub enum PacterraError {
     Overflow = 18,
     DuplicateEvidence = 19,
     EvidenceRevoked = 20,
+    OverAllocation = 21,
+    AlreadyRegistered = 22,
+    DuplicateObligation = 23,
+    InvalidObligation = 24,
+    TooManyObligations = 25,
+    AuthorizationRevoked = 26,
 }
 
 /// Checked i128 addition — money amounts must never overflow silently.
