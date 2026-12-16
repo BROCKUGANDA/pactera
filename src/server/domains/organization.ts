@@ -10,6 +10,7 @@ import { hashPassword, verifyPassword, createSession, SESSION_COOKIE } from "@/s
 import type { Actor, Role } from "@/server/rbac";
 import { z } from "zod";
 import { randomToken, sha256Hex } from "@/server/crypto";
+import { TRIAL_DAYS } from "@/server/domains/billing";
 
 export const SignUpSchema = z.object({
   email: z.string().email(),
@@ -41,7 +42,14 @@ export async function signUp(input: z.infer<typeof SignUpSchema>, ip?: string): 
         create: {
           role: "OWNER",
           org: {
-            create: { name: input.orgName, slug, kind: input.orgKind, country: input.country },
+            create: {
+              name: input.orgName,
+              slug,
+              kind: input.orgKind,
+              country: input.country,
+              // Freemium onboarding: 7-day full-access trial from signup.
+              trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000),
+            },
           },
         },
       },

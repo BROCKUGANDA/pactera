@@ -19,6 +19,7 @@ export type ErrorCode =
   | "VERIFIER_NOT_DESIGNATED"
   | "INVITE_ROLE_NOT_ALLOWED"
   | "LAST_OWNER"
+  | "BILLING_REQUIRED"
   | "INTERNAL";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -42,6 +43,7 @@ const STATUS: Record<ErrorCode, number> = {
   VERIFIER_NOT_DESIGNATED: 409,
   INVITE_ROLE_NOT_ALLOWED: 400,
   LAST_OWNER: 409,
+  BILLING_REQUIRED: 402,
   INTERNAL: 500,
 };
 

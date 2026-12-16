@@ -11,6 +11,21 @@ import { isAppError, AppError } from "@/server/errors";
 import { hasPermission, Role, Permission, Actor } from "@/server/rbac";
 import { z } from "zod";
 import { randomToken } from "@/server/crypto";
+import { prisma } from "@/server/db";
+import { assertCanWrite } from "@/server/domains/billing";
+
+// Trial/commercialization gate: writes on an expired-trial (or refunded /
+// past-due) organization are refused with BILLING_REQUIRED (402). Reads stay
+// open; billing and auth paths are exempt so users can always upgrade.
+async function assertBillingWritable(orgId: string, path: string, method: string): Promise<void> {
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
+  if (path.startsWith("/api/v1/billing") || path.startsWith("/api/v1/auth")) return;
+  const org = await prisma.organization.findUnique({
+    where: { id: orgId },
+    select: { plan: true, subscriptionStatus: true, trialEndsAt: true, currentPeriodEnd: true },
+  });
+  if (org) assertCanWrite(org);
+}
 
 export interface ApiContext {
   req: NextRequest;
@@ -235,6 +250,7 @@ export function route(handler: Handler, options: RouteOptions = {}) {
           requestId,
           body: (schema) => parseJsonBody(req, schema),
         };
+        await assertBillingWritable(apiKey.orgId, path, req.method);
         const result = await handler(ctx);
         if (result instanceof NextResponse) return result;
         return NextResponse.json({ data: result, requestId });
@@ -257,6 +273,7 @@ export function route(handler: Handler, options: RouteOptions = {}) {
           requestId,
           body: (schema) => parseJsonBody(req, schema),
         };
+        await assertBillingWritable(session.activeOrgId, path, req.method);
         const result = await handler(ctx);
         if (result instanceof NextResponse) return result;
         return NextResponse.json({ data: result, requestId });

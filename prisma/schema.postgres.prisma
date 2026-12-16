@@ -40,6 +40,13 @@ model Organization {
   kind                 String // BUYER | SUPPLIER | VERIFIER | PLATFORM
   country              String            @default("")
   publicKey            String            @default("") // Stellar account id (G...) of the org treasury when provisioned
+  // Commercialization: 7-day free trial, then Paystack subscription.
+  // plan: trial | starter | pro | enterprise. Demo/seeded orgs are comped:
+  // subscriptionStatus "active" with currentPeriodEnd null (never expires).
+  plan                 String            @default("trial")
+  subscriptionStatus   String            @default("trialing") // trialing | active | past_due | cancelled | refunded
+  trialEndsAt          DateTime?
+  currentPeriodEnd     DateTime?
   createdAt            DateTime          @default(now())
   members              Membership[]
   suppliers            SupplierProfile?
@@ -52,6 +59,27 @@ model Organization {
   agreementsAsSupplier Agreement[]       @relation("AgreementSupplier")
   agreementsAsVerifier Agreement[]       @relation("AgreementVerifier")
   quotesSubmitted      Quote[]
+  subscriptionPayments SubscriptionPayment[]
+}
+
+model SubscriptionPayment {
+  id             String   @id @default(cuid())
+  orgId          String
+  org            Organization @relation(fields: [orgId], references: [id])
+  email          String // payer email captured at Paystack checkout
+  plan           String // starter | pro
+  cycle          String // monthly | yearly
+  amountMinor    Int // amount in currency minor units (kobo for NGN)
+  currency       String   @default("NGN")
+  reference      String   @unique // Paystack transaction reference (idempotency key)
+  paystackId     Int? // numeric transaction id from Paystack verify/webhook
+  status         String   @default("pending") // pending | success | failed | refunded
+  refundReference String?
+  refundStatus   String? // pending | success | failed
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([orgId])
 }
 
 model Membership {

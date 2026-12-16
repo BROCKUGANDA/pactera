@@ -89,6 +89,12 @@ Status: **2026-12-15** (build period day 1). This ledger is maintained honestly 
 - [x] Redis-backed rate limiter (`REDIS_URL`), NATS JetStream outbox relay (`NATS_URL`), `apps/worker` Temporal loops (confirmation polling, outbox relay), OpenTelemetry/Sentry instrumentation (`OTEL_*`/`SENTRY_DSN`, optional packages).
 - [x] Oracle/ERP/logistics adapters implemented as env-gated REST consumers behind `callAdapter`.
 
+### Commercialization (2026-12-16, later update)
+- [x] 7-day free trial per self-serve organization (`trialing` → writes refused with 402 `BILLING_REQUIRED` after expiry; reads + billing stay open). Seeded demo orgs comped (`active`, no period end) so judges never hit the paywall.
+- [x] Paystack subscriptions: Starter ₦19,500/mo · Pro ₦49,000/mo (yearly = 10× monthly). Hosted checkout → activation only via server-side verify or HMAC-signed webhook (idempotent by reference, amount cross-checked).
+- [x] Refunds: owner/admin-initiated within 14 days via Paystack refund API; org downgrades to `refunded`, everything audited.
+- [x] Upgrade banner in app shell (trial ≤3 days / expired / renewing ≤7 days → Billing page). 18 new billing tests (state machine, refund window, webhook HMAC, pricing).
+
 ### Verification (this update)
 - [x] `tsc --noEmit` clean (app, worker, paid-api); `npm run verify:deployment` passes both executor modes.
 - [x] 42/42 vitest tests pass (run sequentially — shared SQLite; parallel heavy suites can time out on slow machines).

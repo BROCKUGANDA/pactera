@@ -12,6 +12,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { Glyph, PacterraMark, PacterraWordmark, GlyphName } from "@/components/glyphs";
+import { UpgradeBanner } from "@/components/upgrade-banner";
 import { ToastStack, ToastData } from "@/components/ui";
 import { Kbd, timeAgo } from "@/components/bits";
 import { useShell } from "@/lib/stores";
@@ -50,6 +51,7 @@ const NAV: { href: string; label: string; glyph: GlyphName; group: string }[] = 
   { href: "/intelligence", label: "Intelligence", glyph: "intelligence", group: "Capital" },
   { href: "/network", label: "Network", glyph: "network", group: "Extend" },
   { href: "/organization", label: "Organization", glyph: "organization", group: "Extend" },
+  { href: "/billing", label: "Billing", glyph: "treasury", group: "Extend" },
 ];
 
 const SHORTCUTS: { keys: string[]; action: string }[] = [
@@ -335,6 +337,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             You are offline — changes will not save and shown data may be stale. Reconnect to continue.
           </div>
         )}
+        <UpgradeBanner />
         <main className="flex-1 px-5 lg:px-8 py-6 pb-24 lg:pb-6 max-w-[1440px] w-full mx-auto">{children}</main>
         <footer className="px-5 lg:px-8 py-3 border-t border-[rgba(151,161,139,0.08)] text-[10.5px] text-[#6E7A62] flex flex-wrap gap-3 justify-between">
           <span>PACTERRA · Stellar {process.env.NEXT_PUBLIC_NETWORK ?? "testnet"} · settlement fee disclosed before every irreversible transaction</span>

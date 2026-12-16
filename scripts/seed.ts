@@ -42,16 +42,16 @@ async function main() {
   const supplier2User = await mkUser("joseph@savannapower.demo", "Joseph Mwangi");
 
   const buyerOrg = await prisma.organization.create({
-    data: { name: "Helios Grid Ltd", slug: "helios-grid", kind: "BUYER", country: "Kenya" },
+    data: { name: "Helios Grid Ltd", slug: "helios-grid", kind: "BUYER", country: "Kenya", plan: "pro", subscriptionStatus: "active" },
   });
   const supplierOrg = await prisma.organization.create({
-    data: { name: "AfriSolar Manufacturing", slug: "afrisolar", kind: "SUPPLIER", country: "Kenya" },
+    data: { name: "AfriSolar Manufacturing", slug: "afrisolar", kind: "SUPPLIER", country: "Kenya", plan: "pro", subscriptionStatus: "active" },
   });
   const supplier2Org = await prisma.organization.create({
-    data: { name: "Savanna Power Systems", slug: "savanna-power", kind: "SUPPLIER", country: "Tanzania" },
+    data: { name: "Savanna Power Systems", slug: "savanna-power", kind: "SUPPLIER", country: "Tanzania", plan: "pro", subscriptionStatus: "active" },
   });
   const verifierOrg = await prisma.organization.create({
-    data: { name: "Meridian Inspection Group", slug: "meridian-inspect", kind: "VERIFIER", country: "Kenya" },
+    data: { name: "Meridian Inspection Group", slug: "meridian-inspect", kind: "VERIFIER", country: "Kenya", plan: "pro", subscriptionStatus: "active" },
   });
 
   for (const [u, org, role, title] of [
