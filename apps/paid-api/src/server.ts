@@ -224,7 +224,17 @@ app.post("/internal/purchase", async (req, res) => {
     }
     res.status(400).json({ error: "kind must be x402 or mpp-charge" });
   } catch (err) {
-    res.status(502).json({ error: "purchase failed", detail: err instanceof Error ? err.message.slice(0, 300) : "unknown" });
+    const message = err instanceof Error ? err.message : "unknown";
+    res.status(502).json({ error: "purchase failed", detail: message.slice(0, 300) });
+    // Self-heal: after several in-process facilitator settlements the x402
+    // client intermittently fails to parse its own 402 requirements header
+    // ("Invalid base64 JSON header") and retries cannot recover within the
+    // same process. A fresh process settles immediately (verified on VPS) —
+    // exit and let the container supervisor restart us.
+    if (message.includes("Invalid base64 JSON header")) {
+      console.error("[paid-api] x402 header-parse degradation detected — restarting process for self-heal");
+      setTimeout(() => process.exit(1), 250);
+    }
   }
 });
 

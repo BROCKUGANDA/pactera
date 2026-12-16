@@ -37,6 +37,14 @@ then set `PAID_API_URL=http://paid-api:4310` in `deploy/.env` (plus the
 `PAID_API_INTERNAL_SECRET` from the sidecar's persisted `/state/.env`) and
 `docker compose up -d app`. AgentOS purchases then settle via x402/MPP.
 
+The sidecar also needs a main-app credential (`MAIN_API_KEY`, scope
+`intelligence.read`) for its paid-data bridge (`MAIN_API_URL` is baked into
+the compose service as `http://app:3000`): create one as an organization
+admin (Network → API credentials) and store it in the sidecar's `/state/.env`
+as `MAIN_API_KEY=pt_test_…`, then recreate the sidecar. The sidecar
+self-heals (process restart) if its in-process x402 facilitator degrades
+after repeated settlements.
+
 ## Soroban rail activation (optional)
 
 Deployed testnet contract IDs are prefilled in `.env.example`. The soroban

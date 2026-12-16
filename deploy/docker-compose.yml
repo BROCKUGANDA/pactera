@@ -28,6 +28,9 @@ services:
     build:
       context: ../apps/paid-api
       dockerfile: Dockerfile
+    environment:
+      # Sidecar → main app paid-data bridge (compose DNS name, not localhost)
+      MAIN_API_URL: http://app:3000
     volumes:
       - paid-env:/state
     ports:
