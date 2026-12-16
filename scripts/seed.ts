@@ -153,7 +153,10 @@ async function main() {
   console.log(`Agent registered: ${agent.publicKey}`);
 
   // ── Platform integrations registry ──
+  // skipDuplicates: health probes may have already created these rows if the
+  // server booted before seeding (probeIntegration upserts by key).
   await prisma.integration.createMany({
+    skipDuplicates: true,
     data: [
       { key: "STELLAR_HORIZON", name: "Stellar Horizon", adapterKind: "rest", status: "UNKNOWN" },
       { key: "STELLAR_SOROBAN", name: "Stellar Soroban RPC", adapterKind: "jsonrpc", status: "UNKNOWN" },
