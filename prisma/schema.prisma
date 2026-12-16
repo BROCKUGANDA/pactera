@@ -47,6 +47,8 @@ model Organization {
   subscriptionStatus   String            @default("trialing") // trialing | active | past_due | cancelled | refunded
   trialEndsAt          DateTime?
   currentPeriodEnd     DateTime?
+  trialReminderSentAt  DateTime?
+  trialExpiredSentAt   DateTime?
   createdAt            DateTime          @default(now())
   members              Membership[]
   suppliers            SupplierProfile?
@@ -60,6 +62,22 @@ model Organization {
   agreementsAsVerifier Agreement[]       @relation("AgreementVerifier")
   quotesSubmitted      Quote[]
   subscriptionPayments SubscriptionPayment[]
+  emailLogs            EmailLog[]
+}
+
+model EmailLog {
+  id        String   @id @default(cuid())
+  orgId     String?
+  org       Organization? @relation(fields: [orgId], references: [id])
+  eventKey  String
+  recipients String // comma-separated email addresses (as dispatched)
+  subject   String
+  status    String   @default("sent") // sent | failed
+  resendId  String?
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([orgId])
 }
 
 model SubscriptionPayment {

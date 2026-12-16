@@ -6,6 +6,8 @@
 import { prisma } from "@/server/db";
 import { audit } from "@/server/audit";
 import { sha256Hex, hmacHex, randomToken } from "@/server/crypto";
+import { orgAdminEmails, userEmail } from "@/server/email/dispatch";
+import { sendBrandedEmail } from "@/server/email/send";
 import { env } from "@/server/config";
 import { horizon, soroban } from "@/server/stellar/network";
 import type { Actor } from "@/server/rbac";
@@ -220,6 +222,24 @@ export async function createApiCredential(name: string, scopes: string[], actor:
     resourceType: "api_credential", resourceId: row.id,
     after: { name, scopes, prefix }, ip,
   });
+  void (async () => {
+    const [org, creatorEmail, adminEmails] = await Promise.all([
+      prisma.organization.findUnique({ where: { id: actor.orgId }, select: { name: true } }),
+      userEmail(actor.id),
+      orgAdminEmails(actor.orgId),
+    ]);
+    await sendBrandedEmail({
+      eventKey: "auth.credential_created",
+      recipients: [...adminEmails, ...(creatorEmail ? [creatorEmail] : [])],
+      data: {
+        credentialName: name,
+        scopes: scopes.join(", "),
+        prefix,
+        orgName: org?.name ?? "your workspace",
+      },
+      orgId: actor.orgId,
+    });
+  })();
   return { id: row.id, secret, prefix, note: "Store this secret now — it is hashed at rest and cannot be retrieved again." };
 }
 

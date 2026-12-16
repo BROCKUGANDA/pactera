@@ -11,6 +11,7 @@ import type { Actor } from "@/server/rbac";
 import { z } from "zod";
 import { cmpMinor, formatMinor, fromMinor } from "@/lib/money";
 import { randomToken } from "@/server/crypto";
+import { formatXlmMinor, notifyOrgAdmins } from "@/server/email/dispatch";
 
 export const ProcurementRequestSchema = z.object({
   title: z.string().min(3).max(200),
@@ -108,6 +109,14 @@ export async function submitQuote(input: QuoteInput, actor: Actor, ip?: string) 
     after: { request: request.reference, amountMinor: input.amountMinor },
     ip,
   });
+  void (async () => {
+    const supplier = await prisma.organization.findUnique({ where: { id: actor.orgId }, select: { name: true } });
+    await notifyOrgAdmins(request.orgId, "procurement.quote_submitted", {
+      requestTitle: request.title,
+      supplierName: supplier?.name ?? "A supplier",
+      amount: formatXlmMinor(input.amountMinor),
+    });
+  })();
   return quote;
 }
 
@@ -201,6 +210,15 @@ export async function awardQuote(quoteId: string, actor: Actor, ip?: string): Pr
     after: { reference, quoteId, supplierOrgId: quote.supplierOrgId, totalMinor: quote.amountMinor },
     ip,
   });
+  void (async () => {
+    const buyer = await prisma.organization.findUnique({ where: { id: actor.orgId }, select: { name: true } });
+    await notifyOrgAdmins(quote.supplierOrgId, "procurement.po_awarded", {
+      reference,
+      requestTitle: request.title,
+      buyerName: buyer?.name ?? "The buyer",
+      amount: formatXlmMinor(quote.amountMinor),
+    });
+  })();
   return { purchaseOrderId: po.id, reference };
 }
 

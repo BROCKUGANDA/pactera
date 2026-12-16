@@ -37,6 +37,7 @@ import {
 import { PAYMENT_TRANSITIONS } from "@/server/state-machines";
 import { pushReceiptToErp } from "@/server/domains/network";
 import { randomToken } from "@/server/crypto";
+import { formatXlmMinor, notifyAgreementParties } from "@/server/email/dispatch";
 import type { Prisma } from "@prisma/client";
 
 type TxClient = Prisma.TransactionClient;
@@ -432,6 +433,13 @@ async function finalizeFunding(
     aggregateType: "agreement", aggregateId: agreement.id,
     payload: { txHash: result.txHash, amountMinor: instruction.amountMinor },
   });
+  void notifyAgreementParties(agreement.id, "all", "agreement.funded", {
+    reference: agreement.reference,
+    agreementTitle: agreement.title,
+    agreementId: agreement.id,
+    amount: formatXlmMinor(instruction.amountMinor),
+    txHash: result.txHash,
+  });
 
   const buyerTreasury = await prisma.treasuryAccount.findFirst({
     where: { orgId: agreement.buyerOrgId, kind: "OPERATIONS" },
@@ -768,6 +776,14 @@ async function finalizeRelease(
     aggregateType: "instruction", aggregateId: instruction.id,
     payload: { txHash: result.txHash, amountMinor: instruction.amountMinor },
   });
+  void notifyAgreementParties(agreement.id, "all", "settlement.released", {
+    reference: agreement.reference,
+    agreementTitle: agreement.title,
+    agreementId: agreement.id,
+    milestone: obligation?.key ?? "milestone",
+    amount: formatXlmMinor(instruction.amountMinor),
+    txHash: result.txHash,
+  });
   await submitFeeInstruction({
     parent: instruction, agreementRef: agreement.reference,
     sourceKeyRef: escrow.keyRef, sourceAddress: escrow.address,
@@ -909,6 +925,19 @@ async function finalizeRefund(
     aggregateType: "agreement", aggregateId: agreement.id,
     payload: { txHash: result.txHash, amountMinor: instruction.amountMinor },
   });
+  void (async () => {
+    const ob = instruction.obligationId
+      ? await prisma.obligation.findUnique({ where: { id: instruction.obligationId }, select: { key: true } })
+      : null;
+    await notifyAgreementParties(agreement.id, "all", "settlement.refunded", {
+      reference: agreement.reference,
+      agreementTitle: agreement.title,
+      agreementId: agreement.id,
+      milestone: ob?.key ?? "milestone",
+      amount: formatXlmMinor(instruction.amountMinor),
+      txHash: result.txHash,
+    });
+  })();
   await maybeCompleteAgreement(agreement.id, actor);
 }
 
@@ -1151,6 +1180,11 @@ async function maybeCompleteAgreement(agreementId: string, actor: Actor): Promis
         topic: EVENT_TOPICS.agreementCompleted, orgId: actor.orgId,
         aggregateType: "agreement", aggregateId: agreementId,
         payload: { reference: agreement.reference },
+      });
+      void notifyAgreementParties(agreementId, "all", "agreement.completed", {
+        reference: agreement.reference,
+        agreementTitle: agreement.title,
+        agreementId,
       });
     }
   }

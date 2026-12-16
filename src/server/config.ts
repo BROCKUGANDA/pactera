@@ -22,6 +22,8 @@ const schema = z.object({
   PAID_API_URL: z.string().default(""), // apps/paid-api sidecar base URL (x402/MPP)
   PAYSTACK_SECRET_KEY: z.string().default(""), // unset = billing checkout returns 503 (not configured)
   PAYSTACK_CURRENCY: z.string().default("USD"),
+  RESEND_API_KEY: z.string().default(""), // unset = email dispatch is a no-op (logged as skipped in tests/dev)
+  RESEND_FROM: z.string().default("PACTERRA <notifications@aiazimara.com>"),
   PAID_API_INTERNAL_SECRET: z.string().default(""),
   DATABASE_URL: z.string(),
   STELLAR_NETWORK: z.enum(["testnet", "mainnet"]).default("testnet"),

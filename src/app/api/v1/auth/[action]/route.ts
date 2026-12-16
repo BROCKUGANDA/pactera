@@ -83,7 +83,12 @@ export const POST = route(
       );
       // Shape is fully validated by verifyRegistrationResponse server-side.
       const responseBody: RegistrationResponseJSON = input.response as unknown as RegistrationResponseJSON;
-      return verifyPasskeyRegistration(ctx.session.userId, input.challengeId, responseBody);
+      const verified = await verifyPasskeyRegistration(ctx.session.userId, input.challengeId, responseBody);
+      const { notifyUser } = await import("@/server/email/dispatch");
+      void notifyUser(ctx.session.userId, "auth.passkey_added", {
+        when: new Date().toISOString().slice(0, 16).replace("T", " "),
+      }, ctx.session.activeOrgId);
+      return verified;
     }
 
     if (action === "passkey-login-options") {

@@ -19,6 +19,7 @@ import type { Actor } from "@/server/rbac";
 import { z } from "zod";
 import { addMinor, cmpMinor } from "@/lib/money";
 import { randomToken } from "@/server/crypto";
+import { notifyOrgAdmins } from "@/server/email/dispatch";
 import { Keypair } from "@stellar/stellar-sdk";
 import { env } from "@/server/config";
 
@@ -321,6 +322,13 @@ export async function executeAgentCall(
       decision,
       status: decision.requiresHumanApproval ? "REQUIRES_APPROVAL" : "BLOCKED_BY_POLICY",
     });
+    void notifyOrgAdmins(actor.orgId, "agent.policy_denied", {
+      agentName: agent.name,
+      operation: "paid_api.purchase",
+      reason: decision.requiresHumanApproval
+        ? "Purchase exceeds the agent approval threshold — human approval required"
+        : decision.reasons.join("; ") || "Policy denied",
+    });
     throw new AppError(
       "POLICY_DENIED",
       decision.requiresHumanApproval
@@ -373,6 +381,12 @@ export async function executeAgentCall(
     orgId: actor.orgId, actor, action: "agent.paid_purchase",
     resourceType: "agent", resourceId: agentId,
     after: { kind: input.kind, amountMinor, txHash: purchase.txHash }, ip,
+  });
+  void notifyOrgAdmins(actor.orgId, "agent.purchase_settled", {
+    agentName: agent.name,
+    kind: input.kind,
+    amount: `$${(Number(amountMinor) / 10_000_000).toFixed(3)} USDC`,
+    txHash: purchase.txHash,
   });
   return { txHash: purchase.txHash, kind: input.kind, amountMinor };
 }

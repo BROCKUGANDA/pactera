@@ -16,6 +16,7 @@ import { z } from "zod";
 import { sumMinor, cmpMinor } from "@/lib/money";
 import { AGREEMENT_TRANSITIONS } from "@/server/state-machines";
 import { randomToken, sha256Hex } from "@/server/crypto";
+import { formatXlmMinor, notifyAgreementParties, notifyOrgAdmins } from "@/server/email/dispatch";
 
 export const EvidenceRequirementSchema = z.object({
   key: z.string().min(1).max(64),
@@ -147,6 +148,13 @@ export async function createAgreement(input: AgreementInput, actor: Actor, ip?: 
     aggregateType: "agreement", aggregateId: agreement.id,
     payload: { reference, title: input.title, supplierOrgId: input.supplierOrgId },
   });
+  void notifyOrgAdmins(input.supplierOrgId, "agreement.created", {
+    reference,
+    agreementTitle: input.title,
+    agreementId: agreement.id,
+    totalAmount: formatXlmMinor(input.totalMinor),
+    counterparty: supplier.name,
+  });
   return { id: agreement.id, reference };
 }
 
@@ -210,6 +218,14 @@ export async function acceptAgreement(agreementId: string, actor: Actor): Promis
     aggregateType: "agreement", aggregateId: agreementId,
     payload: { acceptedBy: actor.orgId, status },
   });
+  if (bothAccepted) {
+    void notifyAgreementParties(agreementId, "all", "agreement.accepted", {
+      reference: agreement.reference,
+      agreementTitle: agreement.title,
+      agreementId,
+      totalAmount: formatXlmMinor(agreement.totalMinor),
+    });
+  }
   return { status };
 }
 

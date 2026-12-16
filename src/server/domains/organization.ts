@@ -11,6 +11,8 @@ import type { Actor, Role } from "@/server/rbac";
 import { z } from "zod";
 import { randomToken, sha256Hex } from "@/server/crypto";
 import { TRIAL_DAYS } from "@/server/domains/billing";
+import { env } from "@/server/config";
+import { notifyAgreementParties, notifyEmail, notifyOrgAdmins, notifyUser } from "@/server/email/dispatch";
 
 export const SignUpSchema = z.object({
   email: z.string().email(),
@@ -64,6 +66,11 @@ export async function signUp(input: z.infer<typeof SignUpSchema>, ip?: string): 
     resourceType: "organization", resourceId: orgId,
     after: { name: input.orgName, kind: input.orgKind }, ip,
   });
+  void notifyUser(user.id, "auth.welcome_trial", {
+    name: input.name,
+    orgName: input.orgName,
+    trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+  }, orgId);
   return { userId: user.id, orgId, token: session.token };
 }
 
@@ -138,6 +145,19 @@ export async function inviteMember(input: { email: string; role: Role; title?: s
     after: { email, role: input.role, expiresAt: expiresAt.toISOString() }, ip,
   });
   // inviteToken is shown once to the inviting admin (acceptance link), never stored.
+  void (async () => {
+    const [org, inviter] = await Promise.all([
+      prisma.organization.findUnique({ where: { id: actor.orgId }, select: { name: true } }),
+      prisma.user.findUnique({ where: { id: actor.id }, select: { name: true } }),
+    ]);
+    await notifyEmail(email, "auth.member_invited", {
+      orgName: org?.name ?? "PACTERRA workspace",
+      inviter: inviter?.name ?? "A workspace admin",
+      role: input.role,
+      ttlDays: 7,
+      inviteUrl: `${env.APP_URL.replace(/\/$/, "")}/invite?token=${inviteToken}`,
+    }, actor.orgId);
+  })();
   return { ...membership, inviteToken, inviteExpiresAt: expiresAt };
 }
 
@@ -190,6 +210,15 @@ export async function acceptInvite(input: { token: string; password: string; nam
     resourceType: "membership", resourceId: "",
     after: { email: invite.email }, ip,
   });
+  void (async () => {
+    const org = await prisma.organization.findUnique({ where: { id: invite.orgId }, select: { name: true } });
+    await notifyOrgAdmins(invite.orgId, "auth.member_joined", {
+      name: user.name,
+      email: invite.email,
+      orgName: org?.name ?? "Your workspace",
+      role: invite.role,
+    });
+  })();
   return { userId: user.id, orgId: invite.orgId, token: session.token };
 }
 
@@ -268,6 +297,13 @@ export async function openDispute(input: z.infer<typeof DisputeSchema>, actor: A
     topic: "dispute.opened", orgId: agreement.orgId,
     aggregateType: "obligation", aggregateId: input.obligationId,
     payload: { disputeId: dispute.id, reason: input.reason },
+  });
+  void notifyAgreementParties(agreement.id, "all", "dispute.opened", {
+    reference: agreement.reference,
+    agreementTitle: agreement.title,
+    agreementId: agreement.id,
+    milestone: obligation.key,
+    reason: input.detail ? `${input.reason} — ${input.detail}` : input.reason,
   });
   return dispute;
 }
@@ -360,6 +396,13 @@ export async function resolveDispute(
     topic: "dispute.resolved", orgId: actor.orgId,
     aggregateType: "obligation", aggregateId: dispute.obligationId,
     payload: { outcome: resolution.outcome },
+  });
+  void notifyAgreementParties(dispute.agreementId, "all", "dispute.resolved", {
+    reference: dispute.agreement.reference,
+    agreementTitle: dispute.agreement.title,
+    agreementId: dispute.agreementId,
+    milestone: dispute.obligationId,
+    resolution: `${resolution.outcome} — ${resolution.note}`,
   });
   return { status: statusMap[resolution.outcome] };
 }

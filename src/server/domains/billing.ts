@@ -20,6 +20,13 @@ import { audit } from "@/server/audit";
 import { env } from "@/server/config";
 import { randomToken } from "@/server/crypto";
 import type { Actor } from "@/server/rbac";
+import { notifyEmail, notifyOrgAdmins } from "@/server/email/dispatch";
+
+function fmtMoney(amountMinor: number, currency: string): string {
+  const major = amountMinor / 100;
+  const prefix = currency === "USD" ? "$" : currency === "NGN" ? "₦" : `${currency} `;
+  return `${prefix}${major.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
 
 export const TRIAL_DAYS = 7;
 export const REFUND_WINDOW_DAYS = 14;
@@ -299,6 +306,25 @@ async function activateSubscription(
   });
 }
 
+async function notifyActivated(paymentId: string): Promise<void> {
+  const payment = await prisma.subscriptionPayment.findUnique({ where: { id: paymentId } });
+  if (!payment) return;
+  const org = await prisma.organization.findUnique({
+    where: { id: payment.orgId },
+    select: { name: true, currentPeriodEnd: true },
+  });
+  const data = {
+    orgName: org?.name ?? "your workspace",
+    plan: payment.plan,
+    cycle: payment.cycle,
+    amount: fmtMoney(payment.amountMinor, payment.currency),
+    reference: payment.reference,
+    periodEndsAt: org?.currentPeriodEnd?.toISOString().slice(0, 10) ?? "—",
+  };
+  await notifyOrgAdmins(payment.orgId, "billing.activated", data);
+  await notifyEmail(payment.email, "billing.activated", data, payment.orgId);
+}
+
 export async function verifyAndActivate(reference: string, actor: Actor, ip?: string): Promise<{ plan: string; alreadyActive: boolean }> {
   const payment = await prisma.subscriptionPayment.findUnique({ where: { reference } });
   if (!payment) throw new AppError("NOT_FOUND", "Unknown payment reference");
@@ -313,6 +339,7 @@ export async function verifyAndActivate(reference: string, actor: Actor, ip?: st
     throw new AppError("ESCROW_MISMATCH", "Paystack amount/currency does not match the recorded invoice — refusing activation");
   }
   const { alreadyActive } = await activateSubscription(payment.id, tx.id, actor, ip);
+  if (!alreadyActive) void notifyActivated(payment.id).catch(() => undefined);
   return { plan: payment.plan, alreadyActive };
 }
 
@@ -334,6 +361,7 @@ export async function handlePaystackWebhook(event: {
       return { handled: false, reason: "amount mismatch — manual review required" };
     }
     const { alreadyActive } = await activateSubscription(payment.id, event.paystackId, event.actor);
+    if (!alreadyActive) void notifyActivated(payment.id).catch(() => undefined);
     return { handled: true, reason: alreadyActive ? "already active" : "activated" };
   }
   if (event.event === "refund.processed" || event.event === "refund.failed") {
@@ -341,6 +369,16 @@ export async function handlePaystackWebhook(event: {
       where: { id: payment.id },
       data: { refundStatus: event.event === "refund.processed" ? "success" : "failed" },
     });
+    if (event.event === "refund.processed") {
+      void notifyOrgAdmins(payment.orgId, "billing.refund_completed", {
+        amount: fmtMoney(payment.amountMinor, payment.currency),
+        reference: payment.reference,
+      }).catch(() => undefined);
+      void notifyEmail(payment.email, "billing.refund_completed", {
+        amount: fmtMoney(payment.amountMinor, payment.currency),
+        reference: payment.reference,
+      }, payment.orgId).catch(() => undefined);
+    }
     return { handled: true, reason: "refund status recorded" };
   }
   return { handled: false, reason: `unhandled event ${event.event}` };
@@ -384,15 +422,48 @@ export async function refundPayment(
       ip,
     });
   });
+  void notifyOrgAdmins(payment.orgId, "billing.refund_initiated", {
+    amount: fmtMoney(payment.amountMinor, payment.currency),
+    reference: payment.reference,
+    refundReference,
+  }).catch(() => undefined);
+  void notifyEmail(payment.email, "billing.refund_initiated", {
+    amount: fmtMoney(payment.amountMinor, payment.currency),
+    reference: payment.reference,
+    refundReference,
+  }, payment.orgId).catch(() => undefined);
   return { refundStatus: "pending" };
+}
+
+async function maybeSendTrialEmails(orgId: string, org: OrgBillingFields & { trialReminderSentAt: Date | null; trialExpiredSentAt: Date | null }): Promise<void> {
+  try {
+    const state = billingState(org);
+    if (org.subscriptionStatus !== "trialing" || !org.trialEndsAt) return;
+    if (state.trialDaysRemaining !== null && state.trialDaysRemaining > 0 && state.trialDaysRemaining <= 3 && !org.trialReminderSentAt) {
+      await notifyOrgAdmins(orgId, "billing.trial_ending", {
+        daysRemaining: state.trialDaysRemaining,
+        trialEndsAt: org.trialEndsAt.toISOString().slice(0, 10),
+      });
+      await prisma.organization.update({ where: { id: orgId }, data: { trialReminderSentAt: new Date() } });
+    }
+    if (state.expired && !org.trialExpiredSentAt) {
+      await notifyOrgAdmins(orgId, "billing.trial_expired", {
+        trialEndsAt: org.trialEndsAt.toISOString().slice(0, 10),
+      });
+      await prisma.organization.update({ where: { id: orgId }, data: { trialExpiredSentAt: new Date() } });
+    }
+  } catch (err) {
+    console.warn("[billing] trial email dispatch failed:", err instanceof Error ? err.message : err);
+  }
 }
 
 export async function getBillingStatus(orgId: string) {
   const org = await prisma.organization.findUnique({
     where: { id: orgId },
-    select: { plan: true, subscriptionStatus: true, trialEndsAt: true, currentPeriodEnd: true },
+    select: { plan: true, subscriptionStatus: true, trialEndsAt: true, currentPeriodEnd: true, trialReminderSentAt: true, trialExpiredSentAt: true },
   });
   if (!org) throw new AppError("NOT_FOUND", "Organization not found");
+  void maybeSendTrialEmails(orgId, org);
   const payments = await prisma.subscriptionPayment.findMany({
     where: { orgId },
     orderBy: { createdAt: "desc" },

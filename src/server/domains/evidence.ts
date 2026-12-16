@@ -12,6 +12,7 @@ import { AppError } from "@/server/errors";
 import { audit } from "@/server/audit";
 import { emitEvent, EVENT_TOPICS } from "@/server/events";
 import { sha256Hex, randomToken } from "@/server/crypto";
+import { formatXlmMinor, notifyAgreementParties } from "@/server/email/dispatch";
 import type { Actor } from "@/server/rbac";
 import { OBLIGATION_TRANSITIONS } from "@/server/state-machines";
 import { EvidenceRequirement } from "@/server/domains/agreements";
@@ -162,6 +163,17 @@ export async function submitProofBundle(input: SubmitEvidenceInput, actor: Actor
     aggregateType: "obligation", aggregateId: obligation.id,
     payload: { bundleId: bundle.id, completeness, missing, obligationKey: obligation.key },
   });
+  const submittedData = {
+    reference: agreement.reference,
+    agreementTitle: agreement.title,
+    agreementId: agreement.id,
+    milestone: obligation.key,
+    bundleReference: bundle.id,
+  };
+  void notifyAgreementParties(agreement.id, "buyer", "evidence.submitted", submittedData);
+  if (agreement.verifierOrgId) {
+    void notifyAgreementParties(agreement.id, "verifier", "evidence.submitted", submittedData);
+  }
   return { bundleId: bundle.id, completeness, missingRequirements: missing };
 }
 
@@ -220,6 +232,13 @@ export async function reviewBundle(bundleId: string, actor: Actor, decision: { a
       aggregateType: "obligation", aggregateId: bundle.obligationId,
       payload: { bundleId, obligationKey: bundle.obligation.key },
     });
+    void notifyAgreementParties(agreement.id, "supplier", "evidence.verified", {
+      reference: agreement.reference,
+      agreementTitle: agreement.title,
+      agreementId: agreement.id,
+      milestone: bundle.obligation.key,
+      amount: formatXlmMinor(bundle.obligation.allocationMinor),
+    });
     return { status: "COMPLETE" };
   }
 
@@ -243,6 +262,13 @@ export async function reviewBundle(bundleId: string, actor: Actor, decision: { a
     topic: EVENT_TOPICS.evidenceRejected, orgId: agreement.orgId,
     aggregateType: "obligation", aggregateId: bundle.obligationId,
     payload: { bundleId, reason: decision.reason },
+  });
+  void notifyAgreementParties(agreement.id, "supplier", "evidence.rejected", {
+    reference: agreement.reference,
+    agreementTitle: agreement.title,
+    agreementId: agreement.id,
+    milestone: bundle.obligation.key,
+    reason: decision.reason,
   });
   return { status: "CHALLENGED" };
 }
