@@ -46,7 +46,8 @@ export async function sendBrandedEmail(input: {
         subject,
         html,
         text,
-        tags: [{ name: "event", value: input.eventKey }],
+        // Resend tag values allow only [A-Za-z0-9_-] — event keys contain dots.
+        tags: [{ name: "event", value: input.eventKey.replaceAll(".", "_") }],
       }),
       signal: AbortSignal.timeout(20_000),
     });
