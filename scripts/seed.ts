@@ -34,6 +34,9 @@ async function main() {
 
   // ── Organizations & users ──
   const buyerUser = await mkUser("amina@heliosgrid.demo", "Amina Okonkwo");
+  // Platform admin (administration environment) + segregation-of-duties approver.
+  await prisma.user.update({ where: { id: buyerUser.id }, data: { platformRole: "ADMIN" } });
+  const buyerApproverUser = await mkUser("ops@heliosgrid.demo", "David Otieno");
   const supplierUser = await mkUser("kofi@afrisolar.demo", "Kofi Mensah");
   const verifierUser = await mkUser("nadia@meridianinspect.demo", "Nadia Cherif");
   const supplier2User = await mkUser("joseph@savannapower.demo", "Joseph Mwangi");
@@ -53,6 +56,7 @@ async function main() {
 
   for (const [u, org, role, title] of [
     [buyerUser, buyerOrg, "OWNER", "Head of Procurement"],
+    [buyerApproverUser, buyerOrg, "ADMIN", "Finance Approver (segregation of duties)"],
     [supplierUser, supplierOrg, "OWNER", "Export Sales Director"],
     [supplier2User, supplier2Org, "OWNER", "Managing Director"],
     [verifierUser, verifierOrg, "OWNER", "Lead Inspector"],
@@ -98,6 +102,8 @@ async function main() {
   console.log("Provisioning Stellar testnet accounts (friendbot)…");
   const buyerTreasury = await provisionTestnetAccount(`treasury_${buyerOrg.id}`, `Operations treasury for ${buyerOrg.name}`);
   const supplierTreasury = await provisionTestnetAccount(`treasury_${supplierOrg.id}`, `Operations treasury for ${supplierOrg.name}`);
+  const verifierTreasury = await provisionTestnetAccount(`treasury_${verifierOrg.id}`, `Operations treasury for ${verifierOrg.name}`);
+  const feeTreasury = await provisionTestnetAccount("platform_fee_treasury", "PACTERRA platform fee treasury — protocol fee destination (SETTLEMENT_FEE_BPS)");
   await provisionTestnetAccount(`attest_${buyerOrg.id}`, `Attestation signing key for ${buyerOrg.name}`);
   await provisionTestnetAccount(`attest_${supplierOrg.id}`, `Attestation signing key for ${supplierOrg.name}`);
   await provisionTestnetAccount(`attest_${verifierOrg.id}`, `Attestation signing key for ${verifierOrg.name}`);
@@ -112,6 +118,14 @@ async function main() {
   }
   await prisma.organization.update({ where: { id: buyerOrg.id }, data: { publicKey: buyerTreasury.address } });
   await prisma.organization.update({ where: { id: supplierOrg.id }, data: { publicKey: supplierTreasury.address } });
+  await prisma.organization.update({ where: { id: verifierOrg.id }, data: { publicKey: verifierTreasury.address } });
+  await prisma.treasuryAccount.create({
+    data: { orgId: verifierOrg.id, address: verifierTreasury.address, label: "Operations treasury", kind: "OPERATIONS", isPlatformCustodial: true, keyRef: verifierTreasury.keyRef },
+  });
+  await prisma.treasuryAccount.create({
+    data: { orgId: buyerOrg.id, address: feeTreasury.address, label: "Platform fee treasury", kind: "RESERVE", isPlatformCustodial: true, keyRef: feeTreasury.keyRef },
+  });
+  console.log(`Fee treasury:     ${feeTreasury.address} (protocol fees; PLATFORM_TREASURY_ADDRESS env overrides)`);
   console.log(`Buyer treasury:   ${buyerTreasury.address}`);
   console.log(`Supplier treasury: ${supplierTreasury.address}`);
 
@@ -163,7 +177,8 @@ async function main() {
 
   console.log("────────────────────────────────────────────────────────");
   console.log(`Seed complete. Demo password for all users: ${DEMO_PASSWORD}`);
-  console.log(`  Buyer     amina@heliosgrid.demo    (${buyerOrg.name})`);
+  console.log(`  Buyer     amina@heliosgrid.demo    (${buyerOrg.name}) [platform ADMIN]`);
+  console.log(`  Approver  ops@heliosgrid.demo      (${buyerOrg.name}, ADMIN role)`);
   console.log(`  Supplier  kofi@afrisolar.demo      (${supplierOrg.name})`);
   console.log(`  Verifier  nadia@meridianinspect.demo (${verifierOrg.name})`);
   console.log(`  Supplier2 joseph@savannapower.demo (${supplier2Org.name})`);

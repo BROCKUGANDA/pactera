@@ -49,6 +49,7 @@ const log = (s = "") => {
 async function main() {
   await preloadDevKeys();
   const buyerUser = await prisma.user.findUnique({ where: { email: "amina@heliosgrid.demo" } });
+  const approverUser = await prisma.user.findUnique({ where: { email: "ops@heliosgrid.demo" } });
   const supplierUser = await prisma.user.findUnique({ where: { email: "kofi@afrisolar.demo" } });
   const supplier2User = await prisma.user.findUnique({ where: { email: "joseph@savannapower.demo" } });
   const verifierUser = await prisma.user.findUnique({ where: { email: "nadia@meridianinspect.demo" } });
@@ -57,7 +58,7 @@ async function main() {
   const supplier2Org = await prisma.organization.findUnique({ where: { slug: "savanna-power" } });
   const verifierOrg = await prisma.organization.findUnique({ where: { slug: "meridian-inspect" } });
   const buyerAgent = await prisma.agent.findFirst({ where: { orgId: buyerOrg!.id, kind: "PROCUREMENT" } });
-  if (!buyerUser || !supplierUser || !supplier2User || !verifierUser || !buyerOrg || !supplierOrg || !supplier2Org || !verifierOrg || !buyerAgent) {
+  if (!buyerUser || !approverUser || !supplierUser || !supplier2User || !verifierUser || !buyerOrg || !supplierOrg || !supplier2Org || !verifierOrg || !buyerAgent) {
     throw new Error("Seed data missing — run npm run db:seed first");
   }
 
@@ -70,7 +71,17 @@ async function main() {
   log("");
   log(`Generated: ${new Date().toISOString()}`);
   log("Network: Stellar TESTNET (passphrase `Test SDF Network ; September 2015`, Protocol 30)");
-  log("Executor: native-escrow rail — every settlement instruction below is a REAL Stellar testnet payment between provisioned accounts. The Soroban Escrow Vault contract ships in /contracts and activates via SETTLEMENT_EXECUTOR=soroban once deployed.");
+  log(`Executor: ${process.env.SETTLEMENT_EXECUTOR ?? "native-escrow"} rail — every settlement instruction below is a REAL Stellar testnet transaction (native payments or Soroban vault calls, labelled per step).`);
+  if (process.env.SETTLEMENT_EXECUTOR === "soroban") {
+    log("");
+    log("## Soroban deployment (Stellar testnet)");
+    log(`- Agreement Registry: ${process.env.SOROBAN_AGREEMENT_REGISTRY_ID}`);
+    log(`- Authorization Policy: ${process.env.SOROBAN_POLICY_CONTRACT_ID}`);
+    log(`- Obligation Controller: ${process.env.SOROBAN_CONTROLLER_CONTRACT_ID}`);
+    log(`- Evidence Registry: ${process.env.SOROBAN_EVIDENCE_REGISTRY_ID}`);
+    log(`- Fee Router: ${process.env.SOROBAN_FEE_ROUTER_CONTRACT_ID} (25bps scheduled)`);
+    log(`- Escrow Vault: ${process.env.SOROBAN_ESCROW_CONTRACT_ID} (token: testnet native XLM SAC CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC)`);
+  }
   log("");
 
   // ── 1. Procurement request ──
@@ -177,10 +188,17 @@ async function main() {
   const escrow = await ensureEscrow(agreement.id, buyer);
   log(`- Escrow account provisioned: ${escrow.address} (${escrow.executorLabel})`);
   await createFundingInstruction(agreement.id, buyer);
-  await approvePending(buyerOrg.id, buyerUser.id, "FUNDING");
-  const funding = await executeFunding(agreement.id, buyer);
+  await approvePending(buyerOrg.id, approverUser.id, "FUNDING");
+  let funding = await executeFunding(agreement.id, buyer);
   log(`- FUNDING tx: ${funding.txHash} — ${fromMinor(funding.amountMinor)} XLM buyer → escrow`);
   log(`  Explorer: https://stellar.expert/explorer/testnet/tx/${funding.txHash}`);
+  // Horizon ingestion can lag the synchronous poll window: re-poll through
+  // executeFunding's in-flight branch (it finalizes once observable).
+  for (let attempt = 0; funding.status !== "CONFIRMED" && attempt < 18; attempt++) {
+    log(`- Funding ${funding.status} — waiting for on-chain confirmation (attempt ${attempt + 1}/18)…`);
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+    funding = await executeFunding(agreement.id, buyer);
+  }
   if (funding.status !== "CONFIRMED") throw new Error("Funding not confirmed — aborting demo");
 
   // ── 5. M1 evidence, verification, release ──
@@ -206,7 +224,7 @@ async function main() {
   const elig1 = await evaluateReleaseEligibility(m1!.id);
   log(`- Release eligibility: ${elig1.eligible ? "ELIGIBLE" : "INELIGIBLE"} (${elig1.checks.filter((c) => c.passed).length}/${elig1.checks.length} checks pass)`);
   await authorizeRelease(m1!.id, buyer);
-  await approvePending(buyerOrg.id, buyerUser.id, "RELEASE", m1!.id);
+  await approvePending(buyerOrg.id, approverUser.id, "RELEASE", m1!.id);
   const rel1 = await executeRelease((await prisma.paymentInstruction.findFirst({ where: { obligationId: m1!.id } }))!.id, buyer);
   log(`- RELEASE tx: ${rel1.txHash} — ${fromMinor("5970000000")} XLM escrow → ${supplierOrg.name}`);
   log(`  Explorer: https://stellar.expert/explorer/testnet/tx/${rel1.txHash}`);
@@ -237,11 +255,11 @@ async function main() {
   log("- Independent reviewer assigned: Meridian Inspection Group → UNDER_REVIEW (milestone ON_HOLD)");
   await resolveDispute(dispute.id, { outcome: "RELEASE", note: "AfriSolar committed replacement brackets shipped express with installation crew; inspector assessed remedy as sufficient. Release authorized." }, verifier);
   log("- Verifier resolved: RELEASE (remedy agreed) → creates RELEASE approval for buyer");
-  await approvePending(buyerOrg.id, buyerUser.id, "RELEASE", m2!.id);
+  await approvePending(buyerOrg.id, approverUser.id, "RELEASE", m2!.id);
   await reviewBundle(bundle2.bundleId, buyer, { approve: true, reason: "Delivery evidenced; remedy plan recorded in dispute resolution." }, "demo");
   const elig2 = await evaluateReleaseEligibility(m2!.id);
   await authorizeRelease(m2!.id, buyer);
-  await approvePending(buyerOrg.id, buyerUser.id, "RELEASE", m2!.id);
+  await approvePending(buyerOrg.id, approverUser.id, "RELEASE", m2!.id);
   const rel2 = await executeRelease((await prisma.paymentInstruction.findFirst({ where: { obligationId: m2!.id, direction: "RELEASE" } }))!.id, buyer);
   log(`- M2 eligibility after resolution: ${elig2.eligible ? "ELIGIBLE" : "pending"} — RELEASE tx: ${rel2.txHash} — ${fromMinor("9950000000")} XLM`);
   log(`  Explorer: https://stellar.expert/explorer/testnet/tx/${rel2.txHash}`);
@@ -268,7 +286,7 @@ async function main() {
   await assignReviewer(dispute3.id, verifierMembership!.id, verifier);
   await resolveDispute(dispute3.id, { outcome: "REFUND", note: "Reviewer upholds the inspection finding; contract recovery policy directs milestone refund to buyer." }, verifier);
   log("- Verifier resolved: REFUND → REFUND approval lands in the buyer's inbox");
-  await approvePending(buyerOrg.id, buyerUser.id, "REFUND", agreement.id);
+  await approvePending(buyerOrg.id, approverUser.id, "REFUND", agreement.id);
   const refund = await executeRefund(agreement.id, buyer, { obligationId: m3!.id });
   log(`- REFUND tx: ${refund.txHash} — ${fromMinor(refund.amountMinor)} XLM escrow → buyer treasury (authorized via dispute resolution + REFUND approval)`);
   log(`  Explorer: https://stellar.expert/explorer/testnet/tx/${refund.txHash}`);
@@ -282,9 +300,20 @@ async function main() {
   const finalEscrow = await prisma.escrowAccount.findUnique({ where: { agreementId: agreement.id } });
   log(`- Escrow final state: funded ${fromMinor(finalEscrow!.fundedMinor)} XLM, released ${fromMinor(finalEscrow!.releasedMinor)} XLM, refunded ${fromMinor(finalEscrow!.refundedMinor)} XLM`);
 
+  // ── 8b. Replay protection ──
+  log("");
+  log("## 8. Replay protection");
+  const m1Instruction = await prisma.paymentInstruction.findFirst({ where: { obligationId: m1!.id, direction: "RELEASE" } });
+  try {
+    await executeRelease(m1Instruction!.id, buyer);
+    log("- REPLAY ERROR: confirmed release executed a second time (must never happen)");
+  } catch (e) {
+    log(`- Replay of the confirmed M1 release rejected: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
   // ── 9. AgentOS security demonstration ──
   log("");
-  log("## 8. AgentOS — authority boundary demonstration");
+  log("## 9. AgentOS — authority boundary demonstration");
   const blocked = await evaluateAgentPolicy(buyerAgent.id, { operation: "settlement.release", amountMinor: "9950000000", assetCode: "XLM" });
   await recordExecution(buyerAgent.id, {
     tool: "policy.simulate:settlement.release",
@@ -299,12 +328,12 @@ async function main() {
 
   // ── 9. Unused escrow remainder sweep (authorized) ──
   log("");
-  log("## 9. Unused escrow remainder sweep");
+  log("## 10. Unused escrow remainder sweep");
   const escrowBalance = await prisma.escrowAccount.findUnique({ where: { agreementId: agreement.id } });
   const remaining = BigInt(escrowBalance!.fundedMinor) - BigInt(escrowBalance!.releasedMinor) - BigInt(escrowBalance!.refundedMinor);
   if (remaining > 0n) {
     await prisma.approval.create({
-      data: { orgId: buyerOrg.id, kind: "REFUND", objectRef: agreement.id, summary: `Return unused escrow remainder ${remaining} stroops`, requiredRole: "ADMIN", status: "APPROVED", decidedById: (await prisma.membership.findFirst({ where: { userId: buyerUser.id, orgId: buyerOrg.id } }))!.id, decidedAt: new Date() },
+      data: { orgId: buyerOrg.id, kind: "REFUND", objectRef: agreement.id, summary: `Return unused escrow remainder ${remaining} stroops`, requiredRole: "ADMIN", status: "APPROVED", decidedById: (await prisma.membership.findFirst({ where: { userId: approverUser.id, orgId: buyerOrg.id } }))!.id, decidedAt: new Date() },
     });
     const refund = await executeRefund(agreement.id, buyer);
     log(`- REFUND tx: ${refund.txHash} — ${fromMinor(refund.amountMinor)} XLM back to buyer`);

@@ -6,13 +6,16 @@
 
 import { prisma } from "@/server/db";
 import { AppError } from "@/server/errors";
-import { audit, canonicalJson } from "@/server/audit";
+import { audit, canonicalJson, contentFingerprint } from "@/server/audit";
+import { sorobanRail } from "@/server/stellar/executor";
+import { env } from "@/server/config";
+import { getLatestLedger } from "@/server/stellar/status";
 import { emitEvent, EVENT_TOPICS } from "@/server/events";
 import type { Actor } from "@/server/rbac";
 import { z } from "zod";
 import { sumMinor, cmpMinor } from "@/lib/money";
 import { AGREEMENT_TRANSITIONS } from "@/server/state-machines";
-import { randomToken } from "@/server/crypto";
+import { randomToken, sha256Hex } from "@/server/crypto";
 
 export const EvidenceRequirementSchema = z.object({
   key: z.string().min(1).max(64),
@@ -189,6 +192,13 @@ export async function acceptAgreement(agreementId: string, actor: Actor): Promis
     (updates.acceptedSupplierAt || agreement.acceptedSupplierAt);
 
   const status = bothAccepted ? "ACTIVE" : agreement.status === "DRAFT" ? "PENDING_ACCEPTANCE" : agreement.status;
+  // Soroban rail: dual acceptance registers the agreement + obligation graph
+  // on-chain before the DB flips to ACTIVE (failure leaves acceptance retryable).
+  // Gate on the configured rail (Agreement.executor is synced at escrow creation,
+  // which happens after acceptance in the normal flow).
+  if (bothAccepted && (agreement.executor === "soroban" || env.SETTLEMENT_EXECUTOR === "soroban") && !agreement.contractId) {
+    await registerAgreementOnChain(agreementId, actor);
+  }
   await prisma.agreement.update({ where: { id: agreementId }, data: { ...updates, status } });
   await audit({
     orgId: actor.orgId, actor, action: "agreement.accepted",
@@ -201,6 +211,65 @@ export async function acceptAgreement(agreementId: string, actor: Actor): Promis
     payload: { acceptedBy: actor.orgId, status },
   });
   return { status };
+}
+
+/**
+ * Register agreement + obligations on the Soroban suite (soroban rail only).
+ * Participants are the orgs' provisioned Stellar addresses (Organization.publicKey).
+ */
+async function registerAgreementOnChain(agreementId: string, actor: Actor): Promise<void> {
+  const agreement = await prisma.agreement.findUnique({
+    where: { id: agreementId },
+    include: {
+      buyerOrg: true, supplierOrg: true, verifierOrg: true,
+      obligations: { orderBy: { ordinal: "asc" } },
+    },
+  });
+  if (!agreement) throw new AppError("NOT_FOUND", "Agreement not found");
+  const buyer = agreement.buyerOrg.publicKey;
+  const supplier = agreement.supplierOrg.publicKey;
+  if (!buyer || !supplier) {
+    throw new AppError("CONFIGURATION_ERROR", "Participant organizations need provisioned Stellar addresses before Soroban registration");
+  }
+  const latestRaw = await getLatestLedger().catch(() => null);
+  const latest = typeof latestRaw === "number" ? latestRaw : (latestRaw?.sequence ?? 0);
+  const configHash = contentFingerprint({
+    reference: agreement.reference,
+    title: agreement.title,
+    totalMinor: agreement.totalMinor,
+    currency: agreement.currency,
+    buyerOrgId: agreement.buyerOrgId,
+    supplierOrgId: agreement.supplierOrgId,
+    verifierOrgId: agreement.verifierOrgId,
+    obligations: agreement.obligations.map((o) => ({
+      key: o.key, title: o.title, allocationMinor: o.allocationMinor,
+      dependsOn: JSON.parse(o.dependsOn || "[]") as string[],
+      evidenceReq: JSON.parse(o.evidenceReq || "[]"),
+    })),
+  });
+  const contractId = await sorobanRail().registerAgreement({
+    buyer,
+    supplier,
+    verifier: agreement.verifierOrgId ? (agreement.verifierOrg?.publicKey || null) : null,
+    configHash,
+    expiryLedger: latest + 500_000,
+  });
+  await sorobanRail().registerObligations(
+    contractId,
+    agreement.obligations.map((o) => ({
+      key: o.key,
+      title: o.title,
+      allocationMinor: o.allocationMinor,
+      dependencies: JSON.parse(o.dependsOn || "[]") as string[],
+      evidenceRequirementsHash: sha256Hex(o.evidenceReq || "[]"),
+    }))
+  );
+  await prisma.agreement.update({ where: { id: agreementId }, data: { contractId } });
+  await audit({
+    orgId: actor.orgId, actor, action: "agreement.registered_onchain",
+    resourceType: "agreement", resourceId: agreementId,
+    after: { contractId, obligations: agreement.obligations.length },
+  });
 }
 
 export async function getAgreementForOrg(agreementId: string, orgId: string) {
@@ -297,10 +366,17 @@ export async function agreementActivity(agreementId: string, orgId: string) {
   if (![agreement.orgId, agreement.buyerOrgId, agreement.supplierOrgId, agreement.verifierOrgId ?? ""].includes(orgId)) {
     throw new AppError("TENANT_ISOLATION", "Agreement belongs to another workspace");
   }
+  // Scope strictly to this agreement's aggregate family (agreement + its
+  // obligations/instructions) — never other tenants' events.
+  const [childObligations, childInstructions] = await Promise.all([
+    prisma.obligation.findMany({ where: { agreementId }, select: { id: true } }),
+    prisma.paymentInstruction.findMany({ where: { agreementId }, select: { id: true } }),
+  ]);
+  const aggregateIds = [agreementId, ...childObligations.map((o) => o.id), ...childInstructions.map((i) => i.id)];
   const rows = await prisma.domainEvent.findMany({
-    where: { aggregateType: { in: ["agreement", "obligation", "instruction", "evidence"] } },
+    where: { aggregateId: { in: aggregateIds } },
     orderBy: { createdAt: "desc" },
-    take: 500,
+    take: 200,
   });
   // Payloads are stored as canonical JSON strings — parse for consumers.
   const events = rows.map((e) => ({ ...e, payload: safeParse(e.payload) }));

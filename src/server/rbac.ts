@@ -41,27 +41,37 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const MATRIX: Record<Role, readonly Permission[]> = {
   OWNER: PERMISSIONS,
-  ADMIN: PERMISSIONS.filter((p) => p !== "org.member.invite" || true),
+  ADMIN: PERMISSIONS.filter((p) => p !== "org.member.invite"),
   BUYER: [
     "org.read", "procurement.read", "procurement.write", "quote.evaluate",
     "agreement.read", "agreement.write", "agreement.accept",
     "evidence.submit", "evidence.verify", "evidence.challenge",
-    "settlement.read", "settlement.fund", "settlement.release", "settlement.approve",
+    "settlement.read", "settlement.fund", "settlement.release",
     "dispute.open", "dispute.resolve", "agent.read", "treasury.read", "intelligence.read",
   ],
   SUPPLIER: [
     "org.read", "procurement.read", "quote.submit",
     "agreement.read", "agreement.accept",
     "evidence.submit", "settlement.read", "treasury.read", "intelligence.read",
+    "dispute.open",
   ],
   VERIFIER: [
     "org.read", "procurement.read", "agreement.read",
     "evidence.submit", "evidence.verify", "evidence.challenge",
-    "settlement.read", "intelligence.read",
+    "settlement.read", "intelligence.read", "dispute.resolve",
   ],
   AGENT: ["org.read", "procurement.read", "quote.submit", "quote.evaluate", "agreement.read", "agreement.write", "settlement.read"],
   DEVELOPER: ["org.read", "network.admin", "procurement.read", "agreement.read", "settlement.read", "intelligence.read"],
 };
+
+/** Rank for requiredRole satisfaction (approvals): OWNER > ADMIN > BUYER. */
+export const ROLE_RANK: Partial<Record<Role, number>> = { OWNER: 3, ADMIN: 2, BUYER: 1 };
+
+export function roleSatisfies(role: Role, requiredRole: string): boolean {
+  const need = ROLE_RANK[requiredRole as Role];
+  const have = ROLE_RANK[role];
+  return need !== undefined && have !== undefined && have >= need;
+}
 
 export function permissionsFor(role: Role): readonly Permission[] {
   return MATRIX[role] ?? [];

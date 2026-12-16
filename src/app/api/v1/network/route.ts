@@ -1,5 +1,5 @@
 import { route } from "@/server/api";
-import { listIntegrationsForOrg, probeAll, createApiCredential, createWebhook, deliverPendingWebhooks, WebhookSchema } from "@/server/domains/network";
+import { listIntegrationsForOrg, probeAll, createApiCredential, createWebhook, deliverPendingWebhooks, WebhookSchema, callAdapter } from "@/server/domains/network";
 import { prisma } from "@/server/db";
 import { z } from "zod";
 import { AppError } from "@/server/errors";
@@ -17,6 +17,7 @@ export const POST = route(async (ctx) => {
       z.object({ action: z.literal("dispatch") }),
       z.object({ action: z.literal("revoke_credential"), id: z.string() }),
       z.object({ action: z.literal("test_webhook"), endpointId: z.string() }),
+      z.object({ action: z.literal("adapter_call"), kind: z.enum(["ORACLE", "ERP", "LOGISTICS"]), path: z.string().min(1).max(300) }),
     ])
   );
   switch (input.action) {
@@ -35,6 +36,10 @@ export const POST = route(async (ctx) => {
       if (!cred || cred.orgId !== ctx.orgId) throw new AppError("NOT_FOUND", "Credential not found");
       await prisma.apiCredential.update({ where: { id: input.id }, data: { revokedAt: new Date() } });
       return { revoked: input.id };
+    }
+    case "adapter_call": {
+      const data = await callAdapter(input.kind, input.path, {}, ctx.actor, ctx.ip);
+      return { kind: input.kind, path: input.path, data, fetchedAt: new Date().toISOString() };
     }
     case "test_webhook": {
       const endpoint = await prisma.webhookEndpoint.findUnique({ where: { id: input.endpointId } });

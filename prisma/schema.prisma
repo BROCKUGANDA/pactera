@@ -28,6 +28,9 @@ model User {
   sessions      Session[]
   evidences     Evidence[]   @relation("EvidenceIssuer")
   verifications Evidence[]   @relation("EvidenceVerifier")
+  platformRole  String       @default("USER") // USER | ADMIN (platform administration environment)
+  approvalsCreated Approval[] @relation("ApprovalCreator")
+  credentials   WebAuthnCredential[]
 }
 
 model Organization {
@@ -182,6 +185,7 @@ model Agreement {
   status             String               @default("DRAFT") // DRAFT | PENDING_ACCEPTANCE | ACTIVE | FUNDED | SETTLING | COMPLETED | EXPIRED | CANCELLED
   statusReason       String               @default("")
   executor           String               @default("native-escrow") // native-escrow | soroban
+  contractId         Int? // Soroban agreement_registry id when executor=soroban
   acceptedBuyerAt    DateTime?
   acceptedSupplierAt DateTime?
   expiryAt           DateTime?
@@ -290,6 +294,7 @@ model Evidence {
   statusReason   String       @default("")
   requirementKey String       @default("")
   supersedesId   String       @default("")
+  anchorTxHash   String       @default("") // evidence_registry anchor tx when executor=soroban
   submittedAt    DateTime     @default(now())
   decidedAt      DateTime?
   bundle         ProofBundle? @relation(fields: [bundleId], references: [id])
@@ -345,6 +350,8 @@ model PaymentInstruction {
   statusReason    String             @default("")
   idempotencyKey  String             @unique
   authorizationId String             @default("")
+  createdById     String             @default("") // actor user/agent id that created the instruction (segregation of duties)
+  authRef         Int? // policy contract authorization_ref (u32) when executor=soroban
   txHash          String             @default("")
   ledger          Int?
   attempts        Int                @default(0)
@@ -369,7 +376,7 @@ model SettlementReceipt {
   fromAddress   String
   toAddress     String
   memo          String             @default("")
-  feeMinor      String             @default("10000")
+  feeMinor      String
   issuedAt      DateTime           @default(now())
   instruction   PaymentInstruction @relation(fields: [instructionId], references: [id])
 }
@@ -401,7 +408,9 @@ model Approval {
   objectRef    String // agreement/instruction/agent policy id
   summary      String      @default("")
   requiredRole String      @default("ADMIN")
-  status       String      @default("PENDING") // PENDING | APPROVED | REJECTED
+  createdById  String?
+  creator      User?       @relation("ApprovalCreator", fields: [createdById], references: [id])
+  status       String      @default("PENDING") // PENDING | APPROVED | REJECTED | CONSUMED
   decidedById  String?
   decidedAt    DateTime?
   createdAt    DateTime    @default(now())
@@ -543,7 +552,7 @@ model WebhookEndpoint {
   id           String            @id @default(cuid())
   orgId        String
   url          String
-  secretRef    String            @default("")
+  secretHash   String            @default("") // sha256(signing secret); signing key material, never disclosed after creation
   events       String            @default("[\"*\"]") // json string[]
   status       String            @default("ACTIVE") // ACTIVE | PAUSED | FAILING
   failureCount Int               @default(0)
@@ -601,6 +610,7 @@ model DomainEvent {
 
   @@index([topic])
   @@index([aggregateId])
+  @@index([aggregateId, createdAt])
 }
 
 model AuditLog {
@@ -637,4 +647,34 @@ model NotificationState {
   id         String   @id @default(cuid())
   userId     String   @unique
   lastReadAt DateTime @default(now())
+}
+
+// WebAuthn passkey credentials (Phase 6). Public key + signature counter only;
+// sessions are created through the same opaque-token flow as passwords.
+model WebAuthnCredential {
+  id         String   @id @default(cuid())
+  userId     String
+  credId     String   @unique // base64url credential id
+  publicKey  String // base64url COSE public key
+  counter    Int      @default(0)
+  transports String   @default("[]") // json string[]
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+// One-time organization invite tokens (hashed at rest, 7-day expiry).
+model InviteToken {
+  id        String    @id @default(cuid())
+  email     String
+  tokenHash String    @unique
+  orgId     String
+  role      String
+  title     String    @default("")
+  expiresAt DateTime
+  consumedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([orgId])
 }

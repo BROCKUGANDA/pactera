@@ -5,7 +5,8 @@ const KEY_CACHE = new Map<string, Buffer>();
 function keyFor(secret: string): Buffer {
   let k = KEY_CACHE.get(secret);
   if (!k) {
-    k = crypto.createHash("sha256").update(secret).digest();
+    // scrypt KDF (domain-separated) — a bare sha256(secret) is a fast hash, not a KDF.
+    k = crypto.scryptSync(secret, "pacterra-devvault-v2", 32);
     KEY_CACHE.set(secret, k);
   }
   return k;
@@ -40,7 +41,8 @@ export function decryptSecret(payload: string, secret: string): string {
   return Buffer.concat([decipher.update(Buffer.from(dataB64, "base64")), decipher.final()]).toString("utf8");
 }
 
-/** Tamper-evident audit chaining: hash_n = sha256(seq | actor | action | resource | after | hash_{n-1}) */
+/** Tamper-evident audit chaining: hash_n = sha256(seq|actor|action|resource|orgId|before|after|ip|createdAt|hash_{n-1}).
+ *  Every security-relevant column is committed — tampering any of them breaks the chain. */
 export function auditChainHash(row: {
   seq: number;
   actorType: string;
@@ -48,9 +50,15 @@ export function auditChainHash(row: {
   action: string;
   resourceType: string;
   resourceId: string;
+  orgId?: string | null;
+  before?: string;
   after: string;
+  ip?: string;
+  createdAt?: string | Date;
   prevHash: string;
 }): string {
+  const createdAtISO =
+    row.createdAt instanceof Date ? row.createdAt.toISOString() : (row.createdAt ?? "");
   return sha256Hex(
     [
       row.seq,
@@ -59,7 +67,11 @@ export function auditChainHash(row: {
       row.action,
       row.resourceType,
       row.resourceId,
+      row.orgId ?? "",
+      row.before ?? "",
       row.after,
+      row.ip ?? "",
+      createdAtISO,
       row.prevHash,
     ].join("|")
   );

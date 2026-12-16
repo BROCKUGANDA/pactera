@@ -1,13 +1,21 @@
 import { route } from "@/server/api";
 import { deliverPendingWebhooks } from "@/server/domains/network";
+import { env } from "@/server/config";
+import { AppError } from "@/server/errors";
+import { timingSafeEqual } from "node:crypto";
 
 /**
- * Webhook dispatch tick. In production a Temporal/worker schedule hits this
- * (authenticated with a worker token); in the demo it is triggered manually
- * from the Network console or via cron.
+ * Webhook dispatch tick — worker-authenticated only (x-worker-token).
+ * Unauthenticated internet callers can never trigger global delivery.
  */
 export const POST = route(
-  async () => {
+  async (ctx) => {
+    const provided = ctx.req.headers.get("x-worker-token") ?? "";
+    const expected = Buffer.from(env.WORKER_TOKEN);
+    const given = Buffer.from(provided);
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      throw new AppError("UNAUTHENTICATED", "Invalid worker token");
+    }
     return deliverPendingWebhooks(50);
   },
   { auth: "optional", rateLimit: { limit: 30, windowMs: 60000 } }

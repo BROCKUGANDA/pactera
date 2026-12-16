@@ -63,8 +63,9 @@ export async function intelligenceOverview(orgId: string): Promise<{
     ? Math.round(bundles.reduce((acc, b) => acc + b.completeness, 0) / bundles.length)
     : 0;
 
-  // Counterparty exposure.
-  const orgs = await prisma.organization.findMany({ select: { id: true, name: true } });
+  // Counterparty exposure — resolve only the orgs named in these agreements.
+  const counterpartyIds = [...new Set(agreements.flatMap((a) => [a.buyerOrgId, a.supplierOrgId]))];
+  const orgs = await prisma.organization.findMany({ where: { id: { in: counterpartyIds } }, select: { id: true, name: true } });
   const nameOf = (id: string) => orgs.find((o) => o.id === id)?.name ?? "Unknown";
   const exposureMap = new Map<string, string>();
   for (const a of agreements) {
@@ -173,12 +174,13 @@ export async function supplierReliability(orgId: string): Promise<{
   suppliers: { name: string; agreements: number; releasedMinor: string; display: string; onTimeRate: number | null }[];
   methodology: string;
 }> {
-  const orgs = await prisma.organization.findMany({ select: { id: true, name: true } });
-  const nameOf = (id: string) => orgs.find((o) => o.id === id)?.name ?? "Unknown";
   const agreements = await prisma.agreement.findMany({
     where: { supplierOrgId: orgId },
     include: { obligations: true, instructions: true },
   });
+  const buyerIds = [...new Set(agreements.map((a) => a.buyerOrgId))];
+  const orgs = await prisma.organization.findMany({ where: { id: { in: buyerIds } }, select: { id: true, name: true } });
+  const nameOf = (id: string) => orgs.find((o) => o.id === id)?.name ?? "Unknown";
   const suppliers = new Map<string, { agreements: number; releasedMinor: string; onTime: number; dueCount: number }>();
   for (const a of agreements) {
     const key = a.buyerOrgId;

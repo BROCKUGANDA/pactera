@@ -33,15 +33,71 @@ export async function emitEvent(input: EmitEventInput): Promise<string> {
   });
   // Publish asynchronously — never block the domain write on delivery.
   void deliver(event.id);
+  void publishToNats(event);
   return event.id;
+}
+
+// Optional NATS JetStream relay (env-gated). The DB outbox row above is the
+// source of truth; relay failures never affect the domain write.
+interface NatsLike {
+  publish(subject: string, data: Uint8Array, opts?: { msgID?: string }): Promise<unknown>;
+}
+
+let natsPromise: Promise<NatsLike | null> | null = null;
+
+async function publishToNats(event: {
+  id: string; topic: string; orgId: string; aggregateType: string; aggregateId: string;
+  payload: string; correlationId: string; createdAt: Date;
+}): Promise<void> {
+  if (!env.NATS_URL) return;
+  try {
+    natsPromise ??= (async () => {
+      try {
+        // Variable specifier: `nats` is an optional deployment dependency.
+        const spec = "nats";
+        const mod = (await import(/* webpackIgnore: true */ spec)) as {
+          connect: (opts: { servers: string }) => Promise<NatsLike>;
+        };
+        return await mod.connect({ servers: env.NATS_URL });
+      } catch (err) {
+        console.warn("[events] NATS unavailable (outbox remains source of truth):", err instanceof Error ? err.message : err);
+        return null;
+      }
+    })();
+    const client = await natsPromise;
+    if (!client) return;
+    const jetstream = client as NatsLike & { jetstream?: () => { publish(subject: string, data: Uint8Array, opts?: { msgID?: string }): Promise<unknown> } };
+    const encoded = new TextEncoder().encode(
+      JSON.stringify({
+        id: event.id, topic: event.topic, orgId: event.orgId,
+        aggregateType: event.aggregateType, aggregateId: event.aggregateId,
+        payload: JSON.parse(event.payload || "{}") as unknown,
+        correlationId: event.correlationId,
+        createdAt: event.createdAt.toISOString(),
+      })
+    );
+    if (typeof jetstream.jetstream === "function") {
+      await jetstream.jetstream().publish(`pacterra.events.${event.topic}`, encoded, { msgID: event.id });
+    } else {
+      await client.publish(`pacterra.events.${event.topic}`, encoded, { msgID: event.id });
+    }
+  } catch (err) {
+    console.warn("[events] NATS publish failed (outbox remains source of truth):", err instanceof Error ? err.message : err);
+  }
 }
 
 async function deliver(eventId: string): Promise<void> {
   try {
     const event = await prisma.domainEvent.findUnique({ where: { id: eventId } });
     if (!event) return;
+    if (!event.orgId) {
+      // Fail closed: org-less events (legacy/agent rows) never fan out platform-wide.
+      console.warn(`[events] skipping webhook delivery for org-less event ${event.topic} (${event.id})`);
+      await prisma.domainEvent.update({ where: { id: eventId }, data: { publishedAt: new Date() } });
+      return;
+    }
     const endpoints = await prisma.webhookEndpoint.findMany({
-      where: event.orgId ? { orgId: event.orgId, status: "ACTIVE" } : { status: "ACTIVE" },
+      where: { orgId: event.orgId, status: "ACTIVE" },
     });
     const topicMatch = (endpointEvents: string) => {
       try {

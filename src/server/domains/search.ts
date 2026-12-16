@@ -13,7 +13,7 @@ export interface SearchHit {
 
 export async function globalSearch(orgId: string, rawQuery: string, limit = 8): Promise<{ hits: SearchHit[]; tookMs: number }> {
   const started = Date.now();
-  const q = rawQuery.trim();
+  const q = rawQuery.trim().slice(0, 100).replace(/([%_])/g, "\\$1");
   if (q.length < 2) return { hits: [], tookMs: 0 };
   const contains = { contains: q };
   const take = Math.min(limit, 20);

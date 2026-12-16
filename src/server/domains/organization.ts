@@ -5,11 +5,11 @@
 
 import { prisma } from "@/server/db";
 import { AppError } from "@/server/errors";
-import { audit, verifyAuditChain } from "@/server/audit";
+import { audit } from "@/server/audit";
 import { hashPassword, verifyPassword, createSession, SESSION_COOKIE } from "@/server/auth";
 import type { Actor, Role } from "@/server/rbac";
 import { z } from "zod";
-import { randomToken } from "@/server/crypto";
+import { randomToken, sha256Hex } from "@/server/crypto";
 
 export const SignUpSchema = z.object({
   email: z.string().email(),
@@ -27,7 +27,7 @@ export const SignInSchema = z.object({
 
 export async function signUp(input: z.infer<typeof SignUpSchema>, ip?: string): Promise<{ userId: string; orgId: string; token: string }> {
   const existing = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
-  if (existing) throw new AppError("CONFLICT", "An account with this email already exists");
+  if (existing) throw new AppError("VALIDATION_ERROR", "Unable to create account with these details");
   const slugBase = input.orgName.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
   const slug = `${slugBase || "org"}-${randomToken(3).toLowerCase().replace(/[^a-z0-9]/g, "x").slice(0, 4)}`;
 
@@ -59,9 +59,18 @@ export async function signUp(input: z.infer<typeof SignUpSchema>, ip?: string): 
   return { userId: user.id, orgId, token: session.token };
 }
 
+// Dummy bcrypt hash (of a random token) so unknown-email sign-ins cost the same
+// compare as real ones — no user-enumeration timing oracle.
+let dummyHashPromise: Promise<string> | null = null;
+function dummyPasswordHash(): Promise<string> {
+  dummyHashPromise ??= hashPassword(randomToken(24));
+  return dummyHashPromise;
+}
+
 export async function signIn(input: z.infer<typeof SignInSchema>, ip?: string): Promise<{ token: string; userId: string }> {
   const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() }, include: { memberships: true } });
-  if (!user || !(await verifyPassword(input.password, user.passwordHash))) {
+  const passwordOk = await verifyPassword(input.password, user?.passwordHash ?? (await dummyPasswordHash()));
+  if (!user || !passwordOk) {
     throw new AppError("UNAUTHENTICATED", "Invalid email or password");
   }
   const session = await createSession(user.id, user.memberships[0]?.orgId ?? "");
@@ -83,32 +92,97 @@ export async function switchOrg(sessionId: string, orgId: string, userId: string
 }
 
 export async function inviteMember(input: { email: string; role: Role; title?: string }, actor: Actor, ip?: string) {
-  const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
+  if (input.role === "OWNER") {
+    throw new AppError("INVITE_ROLE_NOT_ALLOWED", "Ownership cannot be granted by invite — use role update by an existing OWNER");
+  }
+  const email = input.email.toLowerCase();
+  const user = await prisma.user.findUnique({ where: { email } });
   let userId = user?.id;
   if (!userId) {
-    // Invite creates a placeholder user with a one-time password reset flow in
-    // production; for the demo the invited user signs up with this email.
-    const tempPassword = randomToken(12);
+    // Placeholder user: password is unknowable; access only via invite acceptance.
+    const tempPassword = randomToken(32);
     const created = await prisma.user.create({
       data: {
-        email: input.email.toLowerCase(),
+        email,
         passwordHash: await hashPassword(tempPassword),
-        name: input.email.split("@")[0],
+        name: email.split("@")[0],
       },
     });
     userId = created.id;
   }
-  const membership = await prisma.membership.upsert({
+  const existingMembership = await prisma.membership.findUnique({
     where: { userId_orgId: { userId, orgId: actor.orgId } },
-    create: { userId, orgId: actor.orgId, role: input.role, title: input.title ?? "", status: "ACTIVE" },
-    update: { role: input.role, title: input.title ?? "" },
+  });
+  if (existingMembership) {
+    throw new AppError("CONFLICT", "User is already a member of this organization — use role update");
+  }
+  const membership = await prisma.membership.create({
+    data: { userId, orgId: actor.orgId, role: input.role, title: input.title ?? "", status: "INVITED" },
+  });
+  const inviteToken = randomToken(32);
+  const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
+  await prisma.inviteToken.create({
+    data: { email, tokenHash: sha256Hex(inviteToken), orgId: actor.orgId, role: input.role, title: input.title ?? "", expiresAt },
   });
   await audit({
     orgId: actor.orgId, actor, action: "organization.member_invited",
     resourceType: "membership", resourceId: membership.id,
-    after: { email: input.email, role: input.role }, ip,
+    after: { email, role: input.role, expiresAt: expiresAt.toISOString() }, ip,
   });
-  return membership;
+  // inviteToken is shown once to the inviting admin (acceptance link), never stored.
+  return { ...membership, inviteToken, inviteExpiresAt: expiresAt };
+}
+
+/** Role change for an existing member — audited, last-owner guarded. */
+export async function updateMemberRole(membershipId: string, newRole: Role, actor: Actor, ip?: string) {
+  const membership = await prisma.membership.findUnique({ where: { id: membershipId } });
+  if (!membership) throw new AppError("NOT_FOUND", "Membership not found");
+  if (membership.orgId !== actor.orgId) throw new AppError("TENANT_ISOLATION", "Membership belongs to another workspace");
+  if (newRole === "OWNER" && actor.role !== "OWNER") {
+    throw new AppError("FORBIDDEN", "Only an OWNER may grant ownership");
+  }
+  if (membership.role === "OWNER" && newRole !== "OWNER") {
+    const owners = await prisma.membership.count({ where: { orgId: actor.orgId, role: "OWNER", status: "ACTIVE" } });
+    if (owners <= 1) throw new AppError("LAST_OWNER", "Cannot demote the last OWNER of this organization");
+  }
+  const updated = await prisma.membership.update({ where: { id: membershipId }, data: { role: newRole } });
+  await audit({
+    orgId: actor.orgId, actor, action: "organization.member_role_updated",
+    resourceType: "membership", resourceId: membershipId,
+    before: { role: membership.role }, after: { role: newRole }, ip,
+  });
+  return updated;
+}
+
+/** Accept an organization invite: set password, activate membership, open session. */
+export async function acceptInvite(input: { token: string; password: string; name?: string }, ip?: string): Promise<{ userId: string; orgId: string; token: string }> {
+  const invite = await prisma.inviteToken.findUnique({ where: { tokenHash: sha256Hex(input.token) } });
+  if (!invite || invite.consumedAt || invite.expiresAt < new Date()) {
+    throw new AppError("VALIDATION_ERROR", "Invite link is invalid or expired");
+  }
+  const user = await prisma.user.findUnique({ where: { email: invite.email } });
+  if (!user) throw new AppError("VALIDATION_ERROR", "Invite link is invalid or expired");
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordHash: await hashPassword(input.password),
+      ...(input.name ? { name: input.name } : {}),
+    },
+  });
+  await prisma.inviteToken.update({ where: { id: invite.id }, data: { consumedAt: new Date() } });
+  await prisma.membership.updateMany({
+    where: { userId: user.id, orgId: invite.orgId, status: "INVITED" },
+    data: { status: "ACTIVE" },
+  });
+  const session = await createSession(user.id, invite.orgId);
+  await audit({
+    orgId: invite.orgId,
+    actor: { type: "USER", id: user.id, orgId: invite.orgId, role: invite.role as Role },
+    action: "organization.invite_accepted",
+    resourceType: "membership", resourceId: "",
+    after: { email: invite.email }, ip,
+  });
+  return { userId: user.id, orgId: invite.orgId, token: session.token };
 }
 
 export async function orgOverview(orgId: string) {
@@ -127,8 +201,10 @@ export async function orgOverview(orgId: string) {
     orderBy: { createdAt: "desc" },
     take: 50,
   });
-  const chain = await verifyAuditChain();
-  return { org, policies, approvals, auditChain: chain };
+  // No unconditional global chain scan here (that made every org page load a
+  // platform-wide audit walk). The Organization page calls the explicit
+  // verify_audit_chain action, which is org-scoped.
+  return { org, policies, approvals, auditChain: null as null };
 }
 
 export async function listAuditForOrg(orgId: string, limit = 100) {
@@ -191,13 +267,16 @@ export async function openDispute(input: z.infer<typeof DisputeSchema>, actor: A
 export async function assignReviewer(disputeId: string, reviewerMembershipId: string, actor: Actor, ip?: string) {
   const dispute = await prisma.dispute.findUnique({ where: { id: disputeId }, include: { agreement: true } });
   if (!dispute) throw new AppError("NOT_FOUND", "Dispute not found");
-  if (dispute.agreement.verifierOrgId && dispute.agreement.verifierOrgId !== actor.orgId) {
+  if (!dispute.agreement.verifierOrgId) {
+    throw new AppError("VERIFIER_NOT_DESIGNATED", "Agreement has no designated verifier organization — assign one before review");
+  }
+  if (dispute.agreement.verifierOrgId !== actor.orgId) {
     throw new AppError("TENANT_ISOLATION", "Only the designated verifier organization may review");
   }
   if (dispute.status !== "OPEN") throw new AppError("STATE_TRANSITION_INVALID", `Dispute is ${dispute.status}`);
   const reviewer = await prisma.membership.findUnique({ where: { id: reviewerMembershipId } });
-  if (!reviewer || reviewer.orgId === dispute.openedByOrgId) {
-    throw new AppError("POLICY_DENIED", "Reviewer must not belong to the disputing organization");
+  if (!reviewer || reviewer.orgId !== dispute.agreement.verifierOrgId || reviewer.orgId === dispute.openedByOrgId) {
+    throw new AppError("POLICY_DENIED", "Reviewer must belong to the designated verifier organization and not the disputing organization");
   }
   await prisma.dispute.update({
     where: { id: disputeId },
@@ -224,6 +303,15 @@ export async function resolveDispute(
   const dispute = await prisma.dispute.findUnique({ where: { id: disputeId }, include: { agreement: true } });
   if (!dispute) throw new AppError("NOT_FOUND", "Dispute not found");
   if (dispute.status !== "UNDER_REVIEW") throw new AppError("STATE_TRANSITION_INVALID", `Dispute is ${dispute.status}`);
+  // Resolver tenancy: only the assigned reviewer's org, or the buying org.
+  const reviewerMembership = dispute.reviewerId
+    ? await prisma.membership.findUnique({ where: { id: dispute.reviewerId } })
+    : null;
+  const isBuyerOrg = actor.orgId === dispute.agreement.buyerOrgId;
+  const isReviewerOrg = !!reviewerMembership && reviewerMembership.orgId === actor.orgId;
+  if (!isBuyerOrg && !isReviewerOrg) {
+    throw new AppError("TENANT_ISOLATION", "Only the assigned reviewer or the buying organization may resolve this dispute");
+  }
   const statusMap = {
     RELEASE: "RESOLVED_RELEASE",
     REFUND: "RESOLVED_REFUND",
@@ -252,6 +340,7 @@ export async function resolveDispute(
       summary: `Dispute ${disputeId} resolved: ${resolution.outcome}. ${resolution.note}`,
       requiredRole: "ADMIN",
       status: "PENDING",
+      createdById: actor.type === "USER" ? actor.id : null,
     },
   });
   await audit({

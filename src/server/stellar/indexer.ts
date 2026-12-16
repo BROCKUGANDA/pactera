@@ -26,10 +26,13 @@ export async function reconcileEscrow(escrowAddress: string, orgId: string, agre
   for (const p of payments) {
     seenHashes.add(p.txHash);
     const existing = await prisma.reconciliationEntry.findFirst({ where: { txHash: p.txHash, orgId } });
-    const expected = instructions.find(
+    // txHash-first matching (exact), amount+direction only as fallback.
+    const byHash = instructions.find((i) => i.txHash && i.txHash === p.txHash);
+    const amountMatches = instructions.filter(
       (i) => (p.direction === "IN" ? i.direction === "FUND" : i.direction !== "FUND") &&
              i.amountMinor === p.amountMinor
     );
+    const expected = byHash ?? (amountMatches.length === 1 ? amountMatches[0] : undefined);
     let status: string;
     let instructionId = "";
     let direction = p.direction === "IN" ? "FUND" : "RELEASE";
@@ -49,6 +52,27 @@ export async function reconcileEscrow(escrowAddress: string, orgId: string, agre
         },
       });
       entries.push({ txHash: p.txHash, status, amountMinor: p.amountMinor });
+    }
+  }
+
+  // Soroban rail: vault SAC transfers are not Horizon native payments — match
+  // CONFIRMED instructions by their on-chain txHash via RPC-observed receipts.
+  for (const i of instructions) {
+    if (i.txHash && i.status === "CONFIRMED" && !seenHashes.has(i.txHash)) {
+      seenHashes.add(i.txHash);
+      const exists = await prisma.reconciliationEntry.findFirst({ where: { txHash: i.txHash, orgId } });
+      if (!exists) {
+        await prisma.reconciliationEntry.create({
+          data: {
+            orgId, txHash: i.txHash, agreementId, instructionId: i.id,
+            direction: i.direction, amountMinor: i.amountMinor, assetCode: i.assetCode,
+            status: "MATCHED", source: "RPC",
+            note: "Soroban instruction confirmed on-chain (txHash match)",
+          },
+        });
+        matched++;
+        entries.push({ txHash: i.txHash, status: "MATCHED", amountMinor: i.amountMinor });
+      }
     }
   }
 

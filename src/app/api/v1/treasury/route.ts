@@ -1,5 +1,6 @@
 import { route } from "@/server/api";
 import { treasuryBalances, provisionTreasury, cashForecast, reconciliationSummary, schedulePayment, ScheduledPaymentSchema } from "@/server/domains/treasury";
+import { fetchOraclePrice } from "@/server/domains/network";
 import { prisma } from "@/server/db";
 import { audit } from "@/server/audit";
 import { AppError } from "@/server/errors";
@@ -10,7 +11,8 @@ export const GET = route(async (ctx) => {
   const view = url.searchParams.get("view");
   if (view === "forecast") {
     const days = Math.min(90, Math.max(7, Number(url.searchParams.get("days") ?? 30)));
-    return cashForecast(ctx.orgId, days);
+    const forecast = await cashForecast(ctx.orgId, days);
+    return { ...forecast, oracle: await fetchOraclePrice() };
   }
   if (view === "reconciliation") {
     return reconciliationSummary(ctx.orgId);

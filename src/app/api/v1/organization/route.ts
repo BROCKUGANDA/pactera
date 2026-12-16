@@ -1,5 +1,5 @@
 import { route } from "@/server/api";
-import { orgOverview, listAuditForOrg, inviteMember } from "@/server/domains/organization";
+import { orgOverview, listAuditForOrg, inviteMember, updateMemberRole } from "@/server/domains/organization";
 import { prisma } from "@/server/db";
 import { audit, verifyAuditChain } from "@/server/audit";
 import { AppError } from "@/server/errors";
@@ -53,6 +53,7 @@ export const POST = route(async (ctx) => {
       }),
       z.object({ action: z.literal("revoke_sessions"), keepCurrent: z.boolean().default(true) }),
       z.object({ action: z.literal("verify_audit_chain") }),
+      z.object({ action: z.literal("update_member_role"), membershipId: z.string(), role: z.enum(ROLES) }),
     ])
   );
   if (input.action === "invite") {
@@ -92,5 +93,11 @@ export const POST = route(async (ctx) => {
     });
     return { revoked: deleted.count };
   }
-  return verifyAuditChain();
+  if (input.action === "update_member_role") {
+    return updateMemberRole(input.membershipId, input.role, ctx.actor, ctx.ip);
+  }
+  if (input.action === "verify_audit_chain") {
+    return verifyAuditChain(ctx.orgId);
+  }
+  throw new AppError("NOT_FOUND", "Unknown organization action");
 }, { permission: "org.member.manage", rateLimit: { limit: 30, windowMs: 60000 } });

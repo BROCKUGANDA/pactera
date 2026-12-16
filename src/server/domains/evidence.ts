@@ -15,6 +15,8 @@ import { sha256Hex, randomToken } from "@/server/crypto";
 import type { Actor } from "@/server/rbac";
 import { OBLIGATION_TRANSITIONS } from "@/server/state-machines";
 import { EvidenceRequirement } from "@/server/domains/agreements";
+import { sorobanRail } from "@/server/stellar/executor";
+import { keypairForRef } from "@/server/stellar/network";
 
 export interface SubmitEvidenceInput {
   obligationId: string;
@@ -86,10 +88,11 @@ export async function submitProofBundle(input: SubmitEvidenceInput, actor: Actor
     },
   });
 
+  const createdRows: { id: string; contentHash: string }[] = [];
   for (const item of input.items) {
     const hash = evidenceHash(item);
     const sig = await signHash(hash, actor.orgId);
-    await prisma.evidence.create({
+    const row = await prisma.evidence.create({
       data: {
         bundleId: bundle.id,
         obligationId: obligation.id,
@@ -104,6 +107,43 @@ export async function submitProofBundle(input: SubmitEvidenceInput, actor: Actor
         status: "SUBMITTED",
       },
     });
+    createdRows.push({ id: row.id, contentHash: row.contentHash });
+  }
+
+  // Soroban rail: mirror evidence state + anchor content hashes on-chain.
+  // Best-effort additive proof — the DB bundle above is already persisted;
+  // failures are logged and audited, never silently swallowed.
+  if (agreement.executor === "soroban" && agreement.contractId) {
+    try {
+      const rail = sorobanRail();
+      await rail.submitEvidence({
+        agreementId: agreement.contractId,
+        obligationKey: obligation.key,
+        bundleRef: bundle.id,
+      });
+      const issuerKeypair = keypairForRef(`treasury_${actor.orgId}`);
+      for (const row of createdRows) {
+        const anchored = await rail.anchorEvidence({
+          agreementId: agreement.contractId,
+          obligationKey: obligation.key,
+          bundleRef: bundle.id,
+          issuerKeypair,
+          contentHashHex: row.contentHash,
+        });
+        await prisma.evidence.update({
+          where: { id: row.id },
+          data: { anchorTxHash: anchored.txHash },
+        });
+      }
+    } catch (err) {
+      console.warn("[evidence] soroban sync failed (DB bundle persisted):", err);
+      await audit({
+        orgId: actor.orgId, actor, action: "evidence.onchain_sync_failed",
+        resourceType: "proof_bundle", resourceId: bundle.id,
+        after: { obligation: obligation.key, error: err instanceof Error ? err.message.slice(0, 200) : "unknown" },
+        ip,
+      }).catch(() => undefined);
+    }
   }
 
   await prisma.obligation.update({
@@ -158,6 +198,17 @@ export async function reviewBundle(bundleId: string, actor: Actor, decision: { a
       prisma.proofBundle.update({ where: { id: bundleId }, data: { status: "COMPLETE" } }),
       prisma.obligation.update({ where: { id: bundle.obligationId }, data: { status: "VERIFIED", statusReason: "Evidence verified by authorized reviewer" } }),
     ]);
+    if (agreement.executor === "soroban" && agreement.contractId) {
+      try {
+        await sorobanRail().verifyObligation({
+          verifierKeypair: keypairForRef(`treasury_${actor.orgId}`),
+          agreementId: agreement.contractId,
+          obligationKey: bundle.obligation.key,
+        });
+      } catch (err) {
+        console.warn("[evidence] soroban verify sync failed (DB verification persisted):", err);
+      }
+    }
     await audit({
       orgId: actor.orgId, actor, action: "evidence.bundle_verified",
       resourceType: "proof_bundle", resourceId: bundleId,
@@ -245,8 +296,18 @@ export async function resolveChallenge(challengeId: string, actor: Actor, uphold
   const bundle = challenge.bundleId
     ? await prisma.proofBundle.findUnique({ where: { id: challenge.bundleId }, include: { obligation: { include: { agreement: true } } } })
     : null;
-  const agreement = bundle?.obligation.agreement;
-  if (agreement && ![agreement.buyerOrgId, agreement.verifierOrgId, agreement.orgId].includes(actor.orgId)) {
+  // Resolve the agreement from the evidence itself when there is no bundle —
+  // evidence-only challenges must be tenant-checked identically.
+  let agreement = bundle?.obligation.agreement;
+  if (!agreement && challenge.evidenceId) {
+    const evidenceRow = await prisma.evidence.findUnique({
+      where: { id: challenge.evidenceId },
+      include: { obligation: { include: { agreement: true } } },
+    });
+    agreement = evidenceRow?.obligation.agreement;
+  }
+  if (!agreement) throw new AppError("NOT_FOUND", "Challenge target agreement not found");
+  if (![agreement.buyerOrgId, agreement.verifierOrgId ?? "", agreement.orgId].includes(actor.orgId)) {
     throw new AppError("TENANT_ISOLATION", "Only buyer or verifier may resolve challenges");
   }
   await prisma.challenge.update({

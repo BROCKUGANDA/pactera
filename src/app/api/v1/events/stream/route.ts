@@ -1,12 +1,22 @@
 import { route } from "@/server/api";
 import { NextResponse } from "next/server";
 import { prisma } from "@/server/db";
+import { AppError } from "@/server/errors";
+
+const MAX_CONNECTIONS_PER_USER = 3;
+const activeConnections = new Map<string, number>();
 
 // Server-Sent Events stream — live domain events for the workspace activity
 // ticker. Same-origin, port-3000 friendly. Emits new events since last cursor,
 // plus a heartbeat every 15s so gateways keep the connection open.
 export const GET = route(async (ctx) => {
   const orgId = ctx.orgId;
+  const connectionKey = ctx.actor.id;
+  const current = activeConnections.get(connectionKey) ?? 0;
+  if (current >= MAX_CONNECTIONS_PER_USER) {
+    throw new AppError("RATE_LIMITED", "Too many live event connections");
+  }
+  activeConnections.set(connectionKey, current + 1);
   const url = new URL(ctx.req.url);
   let cursor = url.searchParams.get("cursor") ?? "";
 
@@ -55,8 +65,11 @@ export const GET = route(async (ctx) => {
       timer = setInterval(() => send("heartbeat", { at: Date.now() }), 15000);
     },
     cancel() {
-      if (timer) clearInterval(timer);
-      if (pollTimer) clearInterval(pollTimer);
+      clearInterval(timer);
+      clearInterval(pollTimer);
+      const active = (activeConnections.get(connectionKey) ?? 1) - 1;
+      if (active <= 0) activeConnections.delete(connectionKey);
+      else activeConnections.set(connectionKey, active);
     },
   });
 
@@ -68,4 +81,4 @@ export const GET = route(async (ctx) => {
       "X-Accel-Buffering": "no",
     },
   });
-}, { rateLimit: { limit: 30, windowMs: 60000 } });
+}, { permission: "org.read", rateLimit: { limit: 30, windowMs: 60000 } });

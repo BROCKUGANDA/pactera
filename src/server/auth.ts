@@ -6,7 +6,8 @@ import type { Role } from "@/server/rbac";
 import type { Actor } from "@/server/rbac";
 
 const SESSION_TTL_DAYS = 14;
-export const SESSION_COOKIE = "pacterra_session";
+export const SESSION_COOKIE =
+  process.env.NODE_ENV === "production" ? "__Host-pacterra_session" : "pacterra_session";
 
 export interface SessionContext {
   sessionId: string;

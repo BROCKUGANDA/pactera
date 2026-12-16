@@ -136,6 +136,10 @@ export async function submitPayment(opts: {
 
 export function xlmToStroops(xlmAmount: string): string {
   const [w, f = ""] = xlmAmount.split(".");
+  if (f.length > 7) {
+    // Never silently truncate precision — over-precision input is an error.
+    throw new AppError("VALIDATION_ERROR", `XLM amount ${xlmAmount} exceeds 7 decimal places`);
+  }
   return `${w}${(f + "0000000").slice(0, 7)}`.replace(/^0+(?=\d)/, "");
 }
 
@@ -183,6 +187,37 @@ export async function fetchAccountPayments(address: string, limit = 50): Promise
       amountMinor: xlmToStroops(r.amount),
       at: new Date(r.created_at),
     }));
+}
+
+/** Horizon lookup by tx hash — the confirmation source for native-rail instructions. */
+export async function fetchTransactionStatus(
+  txHash: string
+): Promise<{ found: boolean; successful: boolean; ledger: number }> {
+  try {
+    const record = await horizon().transactions().transaction(txHash).call();
+    const rec: { successful?: boolean; ledger?: number } = record as unknown as { successful?: boolean; ledger?: number };
+    return { found: true, successful: rec.successful ?? false, ledger: rec.ledger ?? 0 };
+  } catch (err) {
+    if (err && typeof err === "object" && "response" in err) {
+      const resp: unknown = err.response;
+      if (resp && typeof resp === "object" && "status" in resp && resp.status === 404) {
+        return { found: false, successful: false, ledger: 0 };
+      }
+    }
+    throw err;
+  }
+}
+
+/** Soroban RPC lookup by tx hash — confirmation source for the contract rail. */
+export async function fetchSorobanTransactionStatus(
+  txHash: string
+): Promise<{ found: boolean; successful: boolean; ledger: number }> {
+  const res = await soroban().getTransaction(txHash);
+  return {
+    found: res.status !== "NOT_FOUND",
+    successful: res.status === "SUCCESS",
+    ledger: res.status === "SUCCESS" || res.status === "FAILED" ? (res.ledger ?? 0) : 0,
+  };
 }
 
 export const EXPLORER_TX_URL = (txHash: string) =>

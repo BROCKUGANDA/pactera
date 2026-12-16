@@ -17,7 +17,7 @@ import { audit, canonicalJson } from "@/server/audit";
 import { emitEvent, EVENT_TOPICS } from "@/server/events";
 import type { Actor } from "@/server/rbac";
 import { z } from "zod";
-import { cmpMinor } from "@/lib/money";
+import { addMinor, cmpMinor } from "@/lib/money";
 import { randomToken } from "@/server/crypto";
 import { Keypair } from "@stellar/stellar-sdk";
 import { env } from "@/server/config";
@@ -138,10 +138,11 @@ export async function evaluateAgentPolicy(agentId: string, attempt: {
     const monthSpend = await prisma.agentSpend.findUnique({
       where: { agentId_periodKind_periodKey: { agentId, periodKind: "MONTH", periodKey: monthKey } },
     });
-    if (daySpend && cmpMinor(daySpend.spentMinor, policy.dailyBudgetMinor) > 0) {
+    // Attempted amount counts against the budget (spent + attempt, missing row = 0 spent).
+    if (cmpMinor(addMinor(daySpend?.spentMinor ?? "0", attempt.amountMinor), policy.dailyBudgetMinor) > 0) {
       reasons.push("Daily budget exhausted");
     }
-    if (monthSpend && cmpMinor(monthSpend.spentMinor, policy.monthlyBudgetMinor) > 0) {
+    if (cmpMinor(addMinor(monthSpend?.spentMinor ?? "0", attempt.amountMinor), policy.monthlyBudgetMinor) > 0) {
       reasons.push("Monthly budget exhausted");
     }
   }
@@ -198,8 +199,10 @@ export async function recordExecution(agentId: string, exec: {
       correlationId: exec.correlationId ?? randomToken(8),
     },
   });
+  const agentRow = await prisma.agent.findUnique({ where: { id: agentId }, select: { orgId: true } });
   await emitEvent({
     topic: status === "BLOCKED_BY_POLICY" ? EVENT_TOPICS.agentBlocked : EVENT_TOPICS.agentExecution,
+    orgId: agentRow?.orgId ?? "",
     aggregateType: "agent", aggregateId: agentId,
     payload: { tool: exec.tool, status, reasons: exec.decision.reasons },
   });
@@ -262,24 +265,116 @@ export async function revokeAgent(agentId: string, actor: Actor, ip?: string): P
   });
 }
 
-export async function recordAgentSpend(agentId: string, amountMinor: string): Promise<void> {
+export async function recordAgentSpend(
+  agentId: string,
+  amountMinor: string,
+  tx?: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]
+): Promise<void> {
+  const client = tx ?? prisma;
   const todayKey = new Date().toISOString().slice(0, 10);
   const monthKey = todayKey.slice(0, 7);
   for (const [kind, key] of [["DAY", todayKey], ["MONTH", monthKey]] as const) {
-    const existing = await prisma.agentSpend.findUnique({
+    const existing = await client.agentSpend.findUnique({
       where: { agentId_periodKind_periodKey: { agentId, periodKind: kind, periodKey: key } },
     });
     if (existing) {
-      await prisma.agentSpend.update({
+      await client.agentSpend.update({
         where: { id: existing.id },
         data: { spentMinor: (BigInt(existing.spentMinor) + BigInt(amountMinor)).toString(), txCount: { increment: 1 } },
       });
     } else {
-      await prisma.agentSpend.create({
+      await client.agentSpend.create({
         data: { agentId, periodKind: kind, periodKey: key, spentMinor: amountMinor, txCount: 1 },
       });
     }
   }
+}
+
+/**
+ * Execute a paid-API purchase through the x402/MPP sidecar — ONLY after the
+ * deterministic policy gate allows it. The human caller triggers execution
+ * via an agent.admin-guarded route; agents themselves hold no API authority.
+ * Spend + execution are recorded with the settlement tx hash.
+ */
+export async function executeAgentCall(
+  agentId: string,
+  input: { kind: "x402" | "mpp-charge"; ref?: string },
+  actor: Actor,
+  ip?: string
+): Promise<{ txHash: string; kind: string; amountMinor: string }> {
+  const agent = await prisma.agent.findUnique({ where: { id: agentId } });
+  if (!agent) throw new AppError("NOT_FOUND", "Agent not found");
+  if (agent.orgId !== actor.orgId) throw new AppError("TENANT_ISOLATION", "Agent belongs to another workspace");
+  if (actor.type !== "USER") throw new AppError("POLICY_DENIED", "Only a human operator may execute agent purchases");
+
+  const amountMinor = input.kind === "x402" ? "500000" : "10000"; // $0.05 / $0.001 USDC at 7dp
+  const decision = await evaluateAgentPolicy(agentId, {
+    operation: "paid_api.purchase",
+    amountMinor,
+    assetCode: "USDC",
+  });
+  if (!decision.allowed || decision.requiresHumanApproval) {
+    await recordExecution(agentId, {
+      tool: `paid_api.purchase:${input.kind}`,
+      input: { kind: input.kind, ref: input.ref ?? "", amountMinor, assetCode: "USDC" },
+      output: {},
+      decision,
+      status: decision.requiresHumanApproval ? "REQUIRES_APPROVAL" : "BLOCKED_BY_POLICY",
+    });
+    throw new AppError(
+      "POLICY_DENIED",
+      decision.requiresHumanApproval
+        ? "Purchase exceeds the agent approval threshold — human approval flow required"
+        : `Agent policy denied purchase: ${decision.reasons.join("; ")}`
+    );
+  }
+
+  if (!env.PAID_API_URL || !env.PAID_API_INTERNAL_SECRET) {
+    throw new AppError("CONFIGURATION_ERROR", "Paid-API sidecar not configured (PAID_API_URL / PAID_API_INTERNAL_SECRET)");
+  }
+  let purchase: { txHash: string };
+  try {
+    const res = await fetch(`${env.PAID_API_URL}/internal/purchase`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-internal-secret": env.PAID_API_INTERNAL_SECRET,
+      },
+      body: JSON.stringify({ kind: input.kind, ref: input.ref ?? "" }),
+      // Sidecar purchase includes facilitator negotiation + confirmation polling.
+      signal: AbortSignal.timeout(180_000),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => "")).slice(0, 300);
+      throw new Error(`sidecar responded ${res.status}: ${detail}`);
+    }
+    purchase = z.object({ txHash: z.string().min(1) }).parse(await res.json());
+  } catch (err) {
+    await recordExecution(agentId, {
+      tool: `paid_api.purchase:${input.kind}`,
+      input: { kind: input.kind, ref: input.ref ?? "", amountMinor },
+      output: { error: err instanceof Error ? err.message.slice(0, 200) : "sidecar failure" },
+      decision,
+      status: "FAILED",
+    });
+    throw new AppError("INTEGRATION_UNAVAILABLE", "Paid-API sidecar purchase failed");
+  }
+
+  await recordAgentSpend(agentId, amountMinor);
+  await recordExecution(agentId, {
+    tool: `paid_api.purchase:${input.kind}`,
+    input: { kind: input.kind, ref: input.ref ?? "", amountMinor, assetCode: "USDC" },
+    output: { txHash: purchase.txHash },
+    decision,
+    status: "OK",
+    txHash: purchase.txHash,
+  });
+  await audit({
+    orgId: actor.orgId, actor, action: "agent.paid_purchase",
+    resourceType: "agent", resourceId: agentId,
+    after: { kind: input.kind, amountMinor, txHash: purchase.txHash }, ip,
+  });
+  return { txHash: purchase.txHash, kind: input.kind, amountMinor };
 }
 
 export async function listAgentsForOrg(orgId: string) {
@@ -287,6 +382,7 @@ export async function listAgentsForOrg(orgId: string) {
     where: { orgId },
     include: { policy: true, executions: { orderBy: { createdAt: "desc" }, take: 10 }, spend: true },
     orderBy: { createdAt: "desc" },
+    take: 200,
   });
 }
 

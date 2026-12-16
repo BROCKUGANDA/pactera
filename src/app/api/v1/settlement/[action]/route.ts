@@ -11,7 +11,19 @@ import {
 import { reconcileEscrow } from "@/server/stellar/indexer";
 import { prisma } from "@/server/db";
 import { AppError } from "@/server/errors";
+import { hasPermission, type Permission } from "@/server/rbac";
 import { z } from "zod";
+
+const ACTION_PERMISSIONS: Record<string, Permission> = {
+  escrow: "settlement.fund",
+  fund: "settlement.fund",
+  "execute-fund": "settlement.fund",
+  eligibility: "settlement.read",
+  "authorize-release": "settlement.release",
+  "execute-release": "settlement.release",
+  refund: "settlement.refund",
+  reconcile: "settlement.read",
+};
 
 export const GET = route(async (ctx) => {
   const view = new URL(ctx.req.url).searchParams.get("view");
@@ -43,6 +55,11 @@ export const GET = route(async (ctx) => {
 
 export const POST = route(async (ctx) => {
   const action = ctx.params.action;
+  const needed = ACTION_PERMISSIONS[action];
+  if (!needed) throw new AppError("NOT_FOUND", `Unknown settlement action ${action}`);
+  if (!hasPermission(ctx.role, needed)) {
+    throw new AppError("FORBIDDEN", `Role ${ctx.role} lacks permission ${needed}`);
+  }
   switch (action) {
     case "escrow": {
       const { agreementId } = await ctx.body(z.object({ agreementId: z.string() }));
@@ -60,7 +77,7 @@ export const POST = route(async (ctx) => {
     }
     case "eligibility": {
       const { obligationId } = await ctx.body(z.object({ obligationId: z.string() }));
-      return evaluateReleaseEligibility(obligationId);
+      return evaluateReleaseEligibility(obligationId, ctx.actor);
     }
     case "authorize-release": {
       const { obligationId } = await ctx.body(z.object({ obligationId: z.string() }));
@@ -80,14 +97,17 @@ export const POST = route(async (ctx) => {
       const { escrowAddress, agreementId } = await ctx.body(
         z.object({ escrowAddress: z.string().startsWith("G"), agreementId: z.string() })
       );
-      const agreement = await prisma.agreement.findUnique({ where: { id: agreementId } });
+      const agreement = await prisma.agreement.findUnique({ where: { id: agreementId }, include: { escrow: true } });
       if (!agreement) throw new AppError("NOT_FOUND", "Agreement not found");
       if (![agreement.orgId, agreement.buyerOrgId, agreement.supplierOrgId].includes(ctx.orgId)) {
         throw new AppError("TENANT_ISOLATION", "Agreement belongs to another workspace");
+      }
+      if (!agreement.escrow || agreement.escrow.address !== escrowAddress) {
+        throw new AppError("ESCROW_MISMATCH", "escrowAddress does not match this agreement's escrow account");
       }
       return reconcileEscrow(escrowAddress, ctx.orgId, agreementId);
     }
     default:
       throw new AppError("NOT_FOUND", `Unknown settlement action ${action}`);
   }
-}, { permission: "settlement.fund", rateLimit: { limit: 30, windowMs: 60000 } });
+}, { rateLimit: { limit: 30, windowMs: 60000 } });

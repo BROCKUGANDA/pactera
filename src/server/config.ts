@@ -3,8 +3,24 @@ import { z } from "zod";
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_URL: z.string().default("http://localhost:3000"),
-  SESSION_SECRET: z.string().min(16),
+  SESSION_SECRET: z.string().default(""), // deprecated/unused (sessions are random+hashed); accepted for env compat
   DATA_ENCRYPTION_KEY: z.string().min(16),
+  WORKER_TOKEN: z.string().min(32),
+  PLATFORM_TREASURY_ADDRESS: z.string().default(""),
+  TRUST_PROXY: z.string().default("false").transform((v) => v === "true"),
+  REDIS_URL: z.string().default(""),
+  NATS_URL: z.string().default(""),
+  TEMPORAL_ADDRESS: z.string().default(""),
+  ORACLE_URL: z.string().default(""),
+  ORACLE_API_KEY: z.string().default(""),
+  ERP_URL: z.string().default(""),
+  ERP_API_KEY: z.string().default(""),
+  LOGISTICS_URL: z.string().default(""),
+  LOGISTICS_API_KEY: z.string().default(""),
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.string().default(""),
+  SENTRY_DSN: z.string().default(""),
+  PAID_API_URL: z.string().default(""), // apps/paid-api sidecar base URL (x402/MPP)
+  PAID_API_INTERNAL_SECRET: z.string().default(""),
   DATABASE_URL: z.string(),
   STELLAR_NETWORK: z.enum(["testnet", "mainnet"]).default("testnet"),
   STELLAR_HORIZON_URL: z.string().default("https://horizon-testnet.stellar.org"),
@@ -14,6 +30,9 @@ const schema = z.object({
   SOROBAN_ESCROW_CONTRACT_ID: z.string().default(""),
   SOROBAN_AGREEMENT_REGISTRY_ID: z.string().default(""),
   SOROBAN_EVIDENCE_REGISTRY_ID: z.string().default(""),
+  SOROBAN_POLICY_CONTRACT_ID: z.string().default(""),
+  SOROBAN_CONTROLLER_CONTRACT_ID: z.string().default(""),
+  SOROBAN_FEE_ROUTER_CONTRACT_ID: z.string().default(""),
   ENABLE_FRIENDBOT_FUNDING: z
     .string()
     .default("true")
@@ -30,6 +49,21 @@ if (!parsed.success) {
 export const env = parsed.data;
 
 export const IS_MAINNET = env.STELLAR_NETWORK === "mainnet";
+
+// Fail closed on half-switched networks: mainnet selection with testnet
+// endpoints left in place is a configuration error, not a silent testnet run.
+if (IS_MAINNET) {
+  const testnetDefaults = [
+    env.STELLAR_HORIZON_URL.includes("horizon-testnet"),
+    env.STELLAR_SOROBAN_RPC_URL.includes("soroban-testnet"),
+    env.STELLAR_NETWORK_PASSPHRASE === "Test SDF Network ; September 2015",
+  ];
+  if (testnetDefaults.some(Boolean)) {
+    throw new Error(
+      "PACTERRA: STELLAR_NETWORK=mainnet but Horizon/RPC/passphrase still point at testnet defaults — set all three explicitly."
+    );
+  }
+}
 
 // Guardrail: production financial behaviour is disabled unless explicitly reviewed.
 export const PRODUCTION_REVIEW_ACK = process.env.PRODUCTION_REVIEW_ACK === "true";

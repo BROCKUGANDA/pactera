@@ -4,7 +4,9 @@
 // codes, unexpected errors never leak internals.
 
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSession, authorizeForOrg, SessionContext } from "@/server/auth";
+import { resolveSession, authorizeForOrg, SessionContext, SESSION_COOKIE } from "@/server/auth";
+import { authenticateApiKey } from "@/server/domains/network";
+import { env } from "@/server/config";
 import { isAppError, AppError } from "@/server/errors";
 import { hasPermission, Role, Permission, Actor } from "@/server/rbac";
 import { z } from "zod";
@@ -24,33 +26,157 @@ export interface ApiContext {
 
 type Handler = (ctx: ApiContext) => Promise<NextResponse | unknown>;
 
-// In-memory sliding-window rate limiter (per process). Production replaces this
-// with the Redis token bucket at the gateway; the interface is identical.
-const buckets = new Map<string, number[]>();
+// Rate limiting behind an interface: in-memory sliding window by default,
+// Redis sorted-set sliding window when REDIS_URL is set (fail-open to memory
+// on Redis errors so auth never hard-fails on a cache outage).
+interface Limiter {
+  consume(key: string, limit: number, windowMs: number): Promise<boolean>;
+}
 
-function rateLimit(key: string, limit: number, windowMs: number): void {
-  const now = Date.now();
-  const hits = (buckets.get(key) ?? []).filter((t) => now - t < windowMs);
-  if (hits.length >= limit) {
+class MemoryLimiter implements Limiter {
+  private buckets = new Map<string, number[]>();
+
+  async consume(key: string, limit: number, windowMs: number): Promise<boolean> {
+    const now = Date.now();
+    const hits = (this.buckets.get(key) ?? []).filter((t) => now - t < windowMs);
+    if (hits.length >= limit) return false;
+    hits.push(now);
+    this.buckets.set(key, hits);
+    // Evict oldest buckets (never flush everyone — that resets attacker limits too).
+    while (this.buckets.size > 10000) {
+      const oldest = this.buckets.keys().next().value;
+      if (oldest === undefined) break;
+      this.buckets.delete(oldest);
+    }
+    return true;
+  }
+}
+
+interface RedisLikeClient {
+  connect(): Promise<unknown>;
+  zRemRangeByScore(key: string, min: string, max: string): Promise<unknown>;
+  zCard(key: string): Promise<number>;
+  zAdd(key: string, score: number, member: string): Promise<unknown>;
+  expire(key: string, seconds: number): Promise<unknown>;
+}
+
+class RedisLimiter implements Limiter {
+  private clientPromise: Promise<RedisLikeClient | null> | null = null;
+  private readonly fallback = new MemoryLimiter();
+
+  constructor(private readonly url: string) {}
+
+  private async client(): Promise<RedisLikeClient | null> {
+    this.clientPromise ??= (async () => {
+      try {
+        // Variable specifier: `redis` is an optional deployment dependency.
+        const spec = "redis";
+        const mod = (await import(/* webpackIgnore: true */ spec)) as {
+          createClient: (opts: { url: string }) => RedisLikeClient;
+        };
+        const client = mod.createClient({ url: this.url });
+        await client.connect();
+        return client;
+      } catch (err) {
+        console.warn("[limiter] Redis unavailable, falling back to in-memory limiter:", err instanceof Error ? err.message : err);
+        return null;
+      }
+    })();
+    return this.clientPromise;
+  }
+
+  async consume(key: string, limit: number, windowMs: number): Promise<boolean> {
+    const client = await this.client();
+    if (!client) return this.fallback.consume(key, limit, windowMs);
+    try {
+      const now = Date.now();
+      const redisKey = `rl:${key}`;
+      await client.zRemRangeByScore(redisKey, "-inf", String(now - windowMs));
+      const count = await client.zCard(redisKey);
+      if (count >= limit) return false;
+      await client.zAdd(redisKey, now, `${now}:${Math.random().toString(36).slice(2)}`);
+      await client.expire(redisKey, Math.ceil(windowMs / 1000) + 5);
+      return true;
+    } catch {
+      return this.fallback.consume(key, limit, windowMs);
+    }
+  }
+}
+
+let activeLimiter: Limiter | null = null;
+function limiter(): Limiter {
+  activeLimiter ??= env.REDIS_URL ? new RedisLimiter(env.REDIS_URL) : new MemoryLimiter();
+  return activeLimiter;
+}
+
+async function rateLimit(key: string, limit: number, windowMs: number): Promise<void> {
+  const allowed = await limiter().consume(key, limit, windowMs);
+  if (!allowed) {
     throw new AppError("RATE_LIMITED", `Rate limit exceeded: ${limit} requests per ${windowMs / 1000}s`);
   }
-  hits.push(now);
-  buckets.set(key, hits);
-  if (buckets.size > 10000) buckets.clear();
+}
+
+const MAX_BODY_BYTES = 1_000_000;
+
+async function parseJsonBody<T>(req: NextRequest, schema: z.ZodType<T>): Promise<T> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > MAX_BODY_BYTES) {
+    throw new AppError("PAYLOAD_TOO_LARGE", `Request body exceeds ${MAX_BODY_BYTES} bytes`);
+  }
+  const text = await req.text();
+  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
+    throw new AppError("PAYLOAD_TOO_LARGE", `Request body exceeds ${MAX_BODY_BYTES} bytes`);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text || "null");
+  } catch {
+    throw new AppError("VALIDATION_ERROR", "Request body must be valid JSON");
+  }
+  return schema.parse(raw);
+}
+
+function assertCsrfSafe(req: NextRequest): void {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return;
+  const origin = req.headers.get("origin");
+  if (!origin) return; // non-browser clients carry no Origin; cookie auth still required
+  let originHost = "";
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    /* malformed Origin — fall through to fetch-site check below */
+  }
+  const fetchSite = req.headers.get("sec-fetch-site");
+  const allowed =
+    originHost === new URL(env.APP_URL).host ||
+    originHost === new URL(req.url).host ||
+    fetchSite === "same-origin" ||
+    fetchSite === "none";
+  if (!allowed) {
+    throw new AppError("CSRF_REJECTED", "Cross-origin mutation rejected");
+  }
 }
 
 function clientIp(req: NextRequest): string {
+  // x-forwarded-for is attacker-controlled unless a trusted proxy strips/appends it.
+  // Only honor it when TRUST_PROXY=true (deployment behind a known proxy).
+  if (env.TRUST_PROXY) {
+    const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+    if (forwarded) return forwarded;
+  }
   return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("cf-connecting-ip") ||
     req.headers.get("x-real-ip") ||
-    "0.0.0.0"
+    "direct"
   );
 }
 
 function errorResponse(err: unknown, requestId: string): NextResponse {
   if (isAppError(err)) {
+    // Never echo AppError.details to clients (existence/instruction oracles) — log server-side only.
+    console.error(`[api:${requestId}] ${err.code}: ${err.message}`, err.details ?? "");
     return NextResponse.json(
-      { error: { code: err.code, message: err.message, details: err.details ?? null, requestId } },
+      { error: { code: err.code, message: err.message, requestId } },
       { status: err.status }
     );
   }
@@ -83,12 +209,36 @@ export function route(handler: Handler, options: RouteOptions = {}) {
     try {
       const ip = clientIp(req);
       const path = new URL(req.url).pathname;
-      if (options.rateLimit) rateLimit(`${ip}:${path}`, options.rateLimit.limit, options.rateLimit.windowMs);
-      else rateLimit(`global:${ip}`, 900, 60000);
+      if (options.rateLimit) await rateLimit(`${ip}:${path}`, options.rateLimit.limit, options.rateLimit.windowMs);
+      else await rateLimit(`global:${ip}`, 900, 60000);
 
       const params = segment?.params ? await segment.params : {};
-      const token = req.cookies.get("pacterra_session")?.value;
+      assertCsrfSafe(req);
+      const token = req.cookies.get(SESSION_COOKIE)?.value;
       const session = await resolveSession(token);
+
+      // API-key (Bearer pt_…) authentication — scopes are permission strings.
+      const authHeader = req.headers.get("authorization");
+      const apiKey = authHeader?.startsWith("Bearer pt_") ? await authenticateApiKey(authHeader) : null;
+      if (apiKey && options.auth !== "optional") {
+        if (options.permission && !apiKey.scopes.includes(options.permission)) {
+          throw new AppError("FORBIDDEN", `API key lacks permission ${options.permission}`);
+        }
+        const ctx: ApiContext = {
+          req,
+          params,
+          session: null,
+          orgId: apiKey.orgId,
+          actor: { type: "SYSTEM", id: "api-key", orgId: apiKey.orgId, role: "DEVELOPER" },
+          role: "DEVELOPER",
+          ip,
+          requestId,
+          body: (schema) => parseJsonBody(req, schema),
+        };
+        const result = await handler(ctx);
+        if (result instanceof NextResponse) return result;
+        return NextResponse.json({ data: result, requestId });
+      }
 
       if (options.auth !== "optional") {
         if (!session) throw new AppError("UNAUTHENTICATED", "Sign in required");
@@ -105,15 +255,7 @@ export function route(handler: Handler, options: RouteOptions = {}) {
           role,
           ip,
           requestId,
-          body: async <T>(schema: z.ZodType<T>): Promise<T> => {
-            let raw: unknown;
-            try {
-              raw = await req.json();
-            } catch {
-              throw new AppError("VALIDATION_ERROR", "Request body must be valid JSON");
-            }
-            return schema.parse(raw);
-          },
+          body: (schema) => parseJsonBody(req, schema),
         };
         const result = await handler(ctx);
         if (result instanceof NextResponse) return result;
@@ -149,13 +291,17 @@ export function route(handler: Handler, options: RouteOptions = {}) {
 }
 
 export function sessionCookie(token: string, expires: Date) {
+  const isProd = process.env.NODE_ENV === "production";
+  if (isProd && !(process.env.APP_URL ?? "").startsWith("https")) {
+    console.warn("[api] APP_URL is not https in production — session cookie will not be Secure-gated by URL; set APP_URL to the https origin");
+  }
   return {
-    name: "pacterra_session",
+    name: SESSION_COOKIE,
     value: token,
     options: {
       httpOnly: true,
       sameSite: "lax" as const,
-      secure: process.env.NODE_ENV === "production" && (process.env.APP_URL ?? "").startsWith("https"),
+      secure: isProd,
       path: "/",
       expires,
     },

@@ -13,6 +13,7 @@ export const GET = route(async (ctx) => {
     const items = await prisma.catalogItem.findMany({
       where: { supplierOrgId: ctx.orgId },
       orderBy: { sku: "asc" },
+      take: 500,
     });
     return { items, scope };
   }

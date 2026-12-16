@@ -2,6 +2,7 @@ import { route } from "@/server/api";
 import { prisma } from "@/server/db";
 import { audit } from "@/server/audit";
 import { AppError } from "@/server/errors";
+import { roleSatisfies } from "@/server/rbac";
 import { z } from "zod";
 
 export const GET = route(async (ctx) => {
@@ -14,7 +15,7 @@ export const GET = route(async (ctx) => {
   return { approvals };
 }, { permission: "settlement.read" });
 
-/** Decide an approval — ADMIN/OWNER/BUYER only. Agent actors never reach this route. */
+/** Decide an approval — USER actors whose role satisfies the approval's requiredRole. Agent/API-key actors never decide. */
 export const POST = route(async (ctx) => {
   const input = await ctx.body(
     z.object({
@@ -23,13 +24,16 @@ export const POST = route(async (ctx) => {
       note: z.string().max(500).default(""),
     })
   );
-  if (!["ADMIN", "OWNER", "BUYER"].includes(ctx.role)) {
-    throw new AppError("FORBIDDEN", "Only ADMIN, OWNER or BUYER roles may decide approvals");
+  if (ctx.actor.type !== "USER") {
+    throw new AppError("FORBIDDEN", "Only human users may decide approvals");
   }
   const approval = await prisma.approval.findUnique({ where: { id: input.approvalId } });
   if (!approval) throw new AppError("NOT_FOUND", "Approval not found");
   if (approval.orgId !== ctx.orgId) throw new AppError("TENANT_ISOLATION", "Approval belongs to another workspace");
   if (approval.status !== "PENDING") throw new AppError("CONFLICT", `Approval already ${approval.status}`);
+  if (!roleSatisfies(ctx.role, approval.requiredRole)) {
+    throw new AppError("FORBIDDEN", `This approval requires role ${approval.requiredRole} or above`);
+  }
 
   const membership = await prisma.membership.findUnique({
     where: { userId_orgId: { userId: ctx.actor.id, orgId: ctx.orgId } },

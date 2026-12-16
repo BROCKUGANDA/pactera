@@ -11,6 +11,8 @@ import { horizon, soroban } from "@/server/stellar/network";
 import type { Actor } from "@/server/rbac";
 import { AppError } from "@/server/errors";
 import { z } from "zod";
+import dns from "node:dns";
+import net from "node:net";
 
 export interface AdapterDescriptor {
   key: string;
@@ -27,10 +29,11 @@ export function adapterRegistry(): AdapterDescriptor[] {
     { key: "STELLAR_HORIZON", name: "Stellar Horizon", adapterKind: "rest", capabilities: ["accounts", "transactions", "payments", "streams"], requiredConfig: ["STELLAR_HORIZON_URL"], configured: !!env.STELLAR_HORIZON_URL },
     { key: "STELLAR_SOROBAN", name: "Stellar Soroban RPC", adapterKind: "jsonrpc", capabilities: ["simulation", "invoke", "events"], requiredConfig: ["STELLAR_SOROBAN_RPC_URL"], configured: !!env.STELLAR_SOROBAN_RPC_URL },
     { key: "FRIENDBOT", name: "Testnet Friendbot", adapterKind: "rest", capabilities: ["account_funding"], requiredConfig: ["ENABLE_FRIENDBOT_FUNDING"], configured: env.ENABLE_FRIENDBOT_FUNDING && env.STELLAR_NETWORK === "testnet" },
-    { key: "X402", name: "x402 Payment Protocol", adapterKind: "http-402", capabilities: ["one_off_service_payments"], requiredConfig: [], configured: false },
-    { key: "MPP", name: "Metered Payment Protocol", adapterKind: "streaming", capabilities: ["metered_service_payments"], requiredConfig: [], configured: false },
-    { key: "ORACLE", name: "External Oracle", adapterKind: "rest", capabilities: ["fx_rates", "commodity_prices"], requiredConfig: ["ORACLE_URL"], configured: false },
-    { key: "ERP", name: "ERP Connector", adapterKind: "rest", capabilities: ["orders", "inventory"], requiredConfig: ["ERP_URL"], configured: false },
+    { key: "X402", name: "x402 Payment Protocol", adapterKind: "http-402", capabilities: ["one_off_service_payments"], requiredConfig: ["PAID_API_URL"], configured: !!env.PAID_API_URL },
+    { key: "MPP", name: "Metered Payment Protocol", adapterKind: "streaming", capabilities: ["metered_service_payments"], requiredConfig: ["PAID_API_URL"], configured: !!env.PAID_API_URL },
+    { key: "ORACLE", name: "External Oracle", adapterKind: "rest", capabilities: ["fx_rates", "commodity_prices"], requiredConfig: ["ORACLE_URL"], configured: !!env.ORACLE_URL },
+    { key: "ERP", name: "ERP Connector", adapterKind: "rest", capabilities: ["orders", "inventory"], requiredConfig: ["ERP_URL"], configured: !!env.ERP_URL },
+    { key: "LOGISTICS", name: "Logistics Tracker", adapterKind: "rest", capabilities: ["shipment_tracking"], requiredConfig: ["LOGISTICS_URL"], configured: !!env.LOGISTICS_URL },
     { key: "NOTIFICATIONS", name: "Notification Provider", adapterKind: "webhook", capabilities: ["email", "webhook"], requiredConfig: [], configured: false },
   ];
 }
@@ -75,6 +78,121 @@ export async function probeIntegration(key: string, timeoutMs = 6000): Promise<H
     update: { status: report.status, latencyMs: report.latencyMs, detail: report.detail, lastCheckedAt: new Date(report.checkedAt) },
   });
   return report;
+}
+
+export type ExternalAdapterKind = "ORACLE" | "ERP" | "LOGISTICS";
+
+function adapterConfig(kind: ExternalAdapterKind): { url: string; apiKey: string } {
+  switch (kind) {
+    case "ORACLE":
+      return { url: env.ORACLE_URL, apiKey: env.ORACLE_API_KEY };
+    case "ERP":
+      return { url: env.ERP_URL, apiKey: env.ERP_API_KEY };
+    case "LOGISTICS":
+      return { url: env.LOGISTICS_URL, apiKey: env.LOGISTICS_API_KEY };
+  }
+}
+
+/**
+ * Generic env-gated external adapter call (Phase 8): HTTPS-only, 6s timeout,
+ * optional Bearer key, 256KB response cap, normalized errors, audited.
+ * Unconfigured adapters fail typed — never simulated data.
+ */
+export async function callAdapter(
+  kind: ExternalAdapterKind,
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+  actor?: Actor,
+  ip?: string
+): Promise<unknown> {
+  const cfg = adapterConfig(kind);
+  if (!cfg.url) {
+    throw new AppError("INTEGRATION_UNAVAILABLE", `${kind} adapter is not configured (${kind}_URL unset)`);
+  }
+  const base = cfg.url.replace(/\/$/, "");
+  const suffix = path.startsWith("/") ? path : `/${path}`;
+  let url: URL;
+  try {
+    url = new URL(`${base}${suffix}`);
+  } catch {
+    throw new AppError("VALIDATION_ERROR", `Invalid ${kind} adapter URL`);
+  }
+  if (url.protocol !== "https:" && process.env.NODE_ENV === "production") {
+    throw new AppError("CONFIGURATION_ERROR", `${kind} adapter URL must use HTTPS in production`);
+  }
+  const res = await fetch(url, {
+    method: init.method ?? "GET",
+    headers: {
+      ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(cfg.apiKey ? { Authorization: `Bearer ${cfg.apiKey}` } : {}),
+    },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    signal: AbortSignal.timeout(6000),
+  }).catch((err: unknown) => {
+    throw new AppError("INTEGRATION_UNAVAILABLE", `${kind} adapter request failed: ${err instanceof Error ? err.message.slice(0, 160) : "network error"}`);
+  });
+  const text = await res.text();
+  if (new TextEncoder().encode(text).byteLength > 262_144) {
+    throw new AppError("INTEGRATION_UNAVAILABLE", `${kind} adapter response exceeds 256KB cap`);
+  }
+  if (!res.ok) {
+    throw new AppError("INTEGRATION_UNAVAILABLE", `${kind} adapter responded ${res.status}`);
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text) as unknown;
+  } catch {
+    data = text;
+  }
+  if (actor) {
+    await audit({
+      orgId: actor.orgId, actor, action: "integration.call",
+      resourceType: "adapter", resourceId: kind,
+      after: { path: suffix, method: init.method ?? "GET", fetchedAt: new Date().toISOString() },
+      ip,
+    });
+  }
+  return data;
+}
+
+export interface OraclePrice {
+  symbol: string;
+  price: string;
+  source: string;
+  fetchedAt: string;
+}
+
+/** XLM oracle price snapshot, or null when no oracle is configured/reachable. */
+export async function fetchOraclePrice(): Promise<OraclePrice | null> {
+  if (!env.ORACLE_URL) return null;
+  try {
+    const data = await callAdapter("ORACLE", "/price/XLM");
+    const record: Record<string, unknown> =
+      data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+    const rawPrice = record.price ?? record.rate ?? record.value;
+    if (typeof rawPrice !== "string" && typeof rawPrice !== "number") return null;
+    return {
+      symbol: "XLM",
+      price: String(rawPrice),
+      source: typeof record.source === "string" ? record.source : env.ORACLE_URL,
+      fetchedAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Fire-and-forget ERP invoice push for a confirmed settlement receipt. */
+export async function pushReceiptToErp(receipt: {
+  txHash: string; amountMinor: string; assetCode: string; feeMinor: string;
+  fromAddress: string; toAddress: string; memo: string;
+}): Promise<void> {
+  if (!env.ERP_URL) return;
+  try {
+    await callAdapter("ERP", "/invoices", { method: "POST", body: { ...receipt, pushedAt: new Date().toISOString() } });
+  } catch (err) {
+    console.warn("[erp-adapter] invoice push failed:", err instanceof Error ? err.message : err);
+  }
 }
 
 export async function probeAll(): Promise<HealthReport[]> {
@@ -129,7 +247,7 @@ export async function createWebhook(input: z.infer<typeof WebhookSchema>, actor:
     data: {
       orgId: actor.orgId,
       url: input.url,
-      secretRef: secret, // endpoint secret, exposed to the owning org only
+      secretHash: sha256Hex(secret), // only the hash is stored; plaintext shown once at creation
       events: JSON.stringify(input.events),
     },
   });
@@ -139,6 +257,48 @@ export async function createWebhook(input: z.infer<typeof WebhookSchema>, actor:
     after: { url: input.url, events: input.events }, ip,
   });
   return { id: endpoint.id, secret };
+}
+
+function isPrivateIp(ip: string): boolean {
+  const kind = net.isIP(ip);
+  if (kind === 4) {
+    const o = ip.split(".").map(Number);
+    return (
+      o[0] === 10 ||
+      o[0] === 127 ||
+      (o[0] === 172 && o[1] >= 16 && o[1] <= 31) ||
+      (o[0] === 192 && o[1] === 168) ||
+      (o[0] === 169 && o[1] === 254) ||
+      (o[0] === 0 && o[1] === 0 && o[2] === 0 && o[3] === 0)
+    );
+  }
+  if (kind === 6) {
+    const lower = ip.toLowerCase();
+    return lower === "::1" || lower.startsWith("fe80:") || lower.startsWith("fc") || lower.startsWith("fd");
+  }
+  return true; // unparseable IPs fail closed
+}
+
+/** SSRF guard for webhook egress: HTTPS only, resolves and rejects private targets. */
+async function assertWebhookUrlSafe(rawUrl: string): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new AppError("VALIDATION_ERROR", "Webhook URL is not a valid URL");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new AppError("VALIDATION_ERROR", "Webhook URLs must use HTTPS");
+  }
+  const host = parsed.hostname;
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) throw new AppError("POLICY_DENIED", "Webhook URL resolves to a private address");
+    return;
+  }
+  const records = await dns.promises.lookup(host, { all: true });
+  if (records.some((r) => isPrivateIp(r.address))) {
+    throw new AppError("POLICY_DENIED", "Webhook URL resolves to a private address");
+  }
 }
 
 /** Deliver pending webhook entries with HMAC signature headers. Designed for the worker loop. */
@@ -151,10 +311,11 @@ export async function deliverPendingWebhooks(limit = 20): Promise<{ delivered: n
   let delivered = 0, failed = 0;
   for (const d of pending) {
     const timestamp = Math.floor(Date.now() / 1000).toString();
-    const signature = hmacHex(d.endpoint.secretRef, `${timestamp}.${d.payload}`);
+    const signature = hmacHex(d.endpoint.secretHash, `${timestamp}.${d.payload}`);
     try {
+      await assertWebhookUrlSafe(d.endpoint.url);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
+      const timer = setTimeout(() => controller.abort(), 5000);
       const res = await fetch(d.endpoint.url, {
         method: "POST",
         headers: {
@@ -164,6 +325,7 @@ export async function deliverPendingWebhooks(limit = 20): Promise<{ delivered: n
         },
         body: d.payload,
         signal: controller.signal,
+        redirect: "error",
       });
       clearTimeout(timer);
       if (res.ok) {
@@ -185,7 +347,13 @@ export async function listIntegrationsForOrg(orgId: string) {
   const platform = await prisma.integration.findMany();
   const orgEndpoints = await prisma.webhookEndpoint.findMany({
     where: { orgId },
-    include: { deliveries: { orderBy: { createdAt: "desc" }, take: 10 } },
+    select: {
+      id: true, url: true, events: true, status: true, failureCount: true, createdAt: true,
+      deliveries: {
+        orderBy: { createdAt: "desc" }, take: 10,
+        select: { id: true, event: true, status: true, attempts: true, responseCode: true, lastAttemptAt: true, createdAt: true },
+      },
+    },
   });
   const credentials = await prisma.apiCredential.findMany({
     where: { orgId, revokedAt: null },

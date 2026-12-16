@@ -143,7 +143,7 @@ export async function cashForecast(orgId: string, horizonDays = 30): Promise<{
   points: { day: string; inflowMinor: string; outflowMinor: string; netMinor: string }[];
   methodology: string;
 }> {
-  const scheduled = await prisma.scheduledPayment.findMany({ where: { orgId, status: "SCHEDULED" } });
+  const scheduled = await prisma.scheduledPayment.findMany({ where: { orgId, status: "SCHEDULED" }, take: 500 });
   const agreements = await prisma.agreement.findMany({
     where: { OR: [{ orgId }, { buyerOrgId: orgId }, { supplierOrgId: orgId }], status: { in: ["ACTIVE", "FUNDED", "SETTLING"] } },
     include: { obligations: true },
