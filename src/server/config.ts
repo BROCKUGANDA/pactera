@@ -21,7 +21,7 @@ const schema = z.object({
   SENTRY_DSN: z.string().default(""),
   PAID_API_URL: z.string().default(""), // apps/paid-api sidecar base URL (x402/MPP)
   PAYSTACK_SECRET_KEY: z.string().default(""), // unset = billing checkout returns 503 (not configured)
-  PAYSTACK_CURRENCY: z.string().default("NGN"),
+  PAYSTACK_CURRENCY: z.string().default("USD"),
   PAID_API_INTERNAL_SECRET: z.string().default(""),
   DATABASE_URL: z.string(),
   STELLAR_NETWORK: z.enum(["testnet", "mainnet"]).default("testnet"),

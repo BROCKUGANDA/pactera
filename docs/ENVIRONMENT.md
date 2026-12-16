@@ -20,7 +20,7 @@ Copy `.env.example` → `.env` and adjust. Everything defaults to Stellar **test
 | `ENABLE_FRIENDBOT_FUNDING` | no | `true` | Friendbot account funding; automatically unavailable on mainnet |
 | `SETTLEMENT_FEE_BPS` | no | `25` | Settlement fee in basis points — disclosed on every instruction before approval; capped on-chain at 1000 bps by the Fee Router contract |
 | `PAYSTACK_SECRET_KEY` | no | empty | Paystack secret (`sk_live_…`/`sk_test_…`). Unset = checkout/webhook disabled (503); the 7-day trial gate still applies. Register the webhook in the Paystack dashboard: `https://<APP_URL host>/api/v1/billing/paystack/webhook` |
-| `PAYSTACK_CURRENCY` | no | `NGN` | Currency for subscription checkout amounts (minor units: kobo/cents) |
+| `PAYSTACK_CURRENCY` | no | `USD` | Currency for subscription checkout amounts (minor units: cents/kobo). Must be enabled on the Paystack merchant account (this deployment's account supports USD/KES, not NGN) |
 | `PAID_API_URL` | no | empty | `apps/paid-api` sidecar base URL (x402/MPP rails) |
 | `PAID_API_INTERNAL_SECRET` | no | empty | Shared secret for main-app ↔ sidecar internal calls (≥32 chars when set) |
 | `LOG_LEVEL` | no | `info` | `debug` \| `info` \| `warn` \| `error` |

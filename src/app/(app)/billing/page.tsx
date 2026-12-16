@@ -17,7 +17,7 @@ type Cycle = "monthly" | "yearly";
 
 function formatMoney(amountMinor: number, currency: string): string {
   const major = amountMinor / 100;
-  const prefix = currency === "NGN" ? "₦" : `${currency} `;
+  const prefix = currency === "USD" ? "$" : currency === "NGN" ? "₦" : `${currency} `;
   return `${prefix}${major.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 

@@ -91,7 +91,7 @@ Status: **2026-12-15** (build period day 1). This ledger is maintained honestly 
 
 ### Commercialization (2026-12-16, later update)
 - [x] 7-day free trial per self-serve organization (`trialing` → writes refused with 402 `BILLING_REQUIRED` after expiry; reads + billing stay open). Seeded demo orgs comped (`active`, no period end) so judges never hit the paywall.
-- [x] Paystack subscriptions: Starter ₦19,500/mo · Pro ₦49,000/mo (yearly = 10× monthly). Hosted checkout → activation only via server-side verify or HMAC-signed webhook (idempotent by reference, amount cross-checked).
+- [x] Paystack subscriptions (USD — merchant account supports USD/KES, not NGN): Starter $29/mo · Pro $79/mo (yearly = 10× monthly). Hosted checkout → activation only via server-side verify or HMAC-signed webhook (idempotent by reference, amount cross-checked).
 - [x] Refunds: owner/admin-initiated within 14 days via Paystack refund API; org downgrades to `refunded`, everything audited.
 - [x] Upgrade banner in app shell (trial ≤3 days / expired / renewing ≤7 days → Billing page). 18 new billing tests (state machine, refund window, webhook HMAC, pricing).
 

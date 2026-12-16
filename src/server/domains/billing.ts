@@ -39,8 +39,8 @@ export const PLANS: Record<
 > = {
   starter: {
     name: "Starter",
-    monthlyMinor: 1_950_000, // ₦19,500.00
-    yearlyMinor: 19_500_000, // ₦195,000.00 (2 months free)
+    monthlyMinor: 2_900, // $29.00
+    yearlyMinor: 29_000, // $290.00 (2 months free)
     tagline: "For small teams running their first programmable agreements",
     features: [
       "Full Agreement Studio + Obligation Graph",
@@ -52,8 +52,8 @@ export const PLANS: Record<
   },
   pro: {
     name: "Pro",
-    monthlyMinor: 4_900_000, // ₦49,000.00
-    yearlyMinor: 49_000_000, // ₦490,000.00 (2 months free)
+    monthlyMinor: 7_900, // $79.00
+    yearlyMinor: 79_000, // $790.00 (2 months free)
     tagline: "For organizations settling real volume with autonomous agents",
     features: [
       "Everything in Starter",
