@@ -4,9 +4,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-cert
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+# Schema must precede `npm ci`: the postinstall hook runs `prisma generate`.
 COPY prisma ./prisma
-RUN npx prisma generate
+RUN npm ci
 
 FROM node:22-bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
