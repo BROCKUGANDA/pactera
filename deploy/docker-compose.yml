@@ -1,0 +1,39 @@
+# PACTERRA production stack — app + Cloudflare Tunnel (no inbound ports).
+# Usage: cp .env.example .env (fill secrets) && docker compose up -d --build
+# Paid-API sidecar:  docker compose --profile paid up -d
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: "file:/data/custom.db"
+      PORT: "3000"
+    volumes:
+      - pactera-data:/data
+    ports:
+      - "127.0.0.1:3101:3000"
+    restart: unless-stopped
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate --token ${CF_TUNNEL_TOKEN}
+    depends_on:
+      - app
+    restart: unless-stopped
+
+  paid-api:
+    profiles: ["paid"]
+    build:
+      context: ../apps/paid-api
+      dockerfile: Dockerfile
+    volumes:
+      - paid-env:/state
+    ports:
+      - "127.0.0.1:4310:4310"
+    restart: unless-stopped
+
+volumes:
+  pactera-data:
+  paid-env:

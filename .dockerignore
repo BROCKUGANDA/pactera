@@ -1,0 +1,10 @@
+.git
+node_modules
+**/node_modules
+.next
+contracts/target
+prisma/db
+.env*
+**/.env*
+test-results
+*.log
