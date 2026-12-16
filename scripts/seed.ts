@@ -153,11 +153,9 @@ async function main() {
   console.log(`Agent registered: ${agent.publicKey}`);
 
   // ── Platform integrations registry ──
-  // skipDuplicates: health probes may have already created these rows if the
-  // server booted before seeding (probeIntegration upserts by key).
-  await prisma.integration.createMany({
-    skipDuplicates: true,
-    data: [
+  // Health probes may have already created these rows if the server booted
+  // before seeding (probeIntegration upserts by key) — insert only missing.
+  const integrationRows = [
       { key: "STELLAR_HORIZON", name: "Stellar Horizon", adapterKind: "rest", status: "UNKNOWN" },
       { key: "STELLAR_SOROBAN", name: "Stellar Soroban RPC", adapterKind: "jsonrpc", status: "UNKNOWN" },
       { key: "FRIENDBOT", name: "Testnet Friendbot", adapterKind: "rest", status: "UNKNOWN" },
@@ -166,8 +164,14 @@ async function main() {
       { key: "ORACLE", name: "External Oracle", adapterKind: "rest", status: "UNKNOWN" },
       { key: "ERP", name: "ERP Connector", adapterKind: "rest", status: "UNKNOWN" },
       { key: "NOTIFICATIONS", name: "Notification Provider", adapterKind: "webhook", status: "UNKNOWN" },
-    ],
-  });
+  ];
+  const existingIntegrations = new Set(
+    (await prisma.integration.findMany({ select: { key: true } })).map((i) => i.key)
+  );
+  const missingIntegrations = integrationRows.filter((i) => !existingIntegrations.has(i.key));
+  if (missingIntegrations.length > 0) {
+    await prisma.integration.createMany({ data: missingIntegrations });
+  }
 
   await audit({
     orgId: buyerOrg.id,
