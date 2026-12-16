@@ -20,5 +20,6 @@ dev.log
 upload/
 tool-results/
 download/
+bun.lock
 .env.*
 !.env.example
