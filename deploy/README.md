@@ -63,6 +63,27 @@ Then set `SETTLEMENT_EXECUTOR=soroban` + `PACTERRA_WASM_DIR=/app/contracts/wasm`
 in `deploy/.env` and recreate `app`. (Live on the Hetzner deployment since
 2026-12-16; `npm run demo` inside the app container verifies the full rail.)
 
+## Document storage (MinIO)
+
+The stack ships a MinIO service (`pacterra-minio` volume) with a one-shot
+`minio-init` container that creates the `pacterra-documents` bucket. Set in
+`deploy/.env`:
+
+```bash
+MINIO_ROOT_USER=<openssl rand -hex 12>
+MINIO_ROOT_PASSWORD=<openssl rand -hex 24>
+S3_ACCESS_KEY_ID=<same as MINIO_ROOT_USER>
+S3_SECRET_ACCESS_KEY=<same as MINIO_ROOT_PASSWORD>
+```
+
+`S3_ENDPOINT=http://minio:9000` is preconfigured for the compose network.
+Evidence documents are then stored in MinIO (bytes never in the database) and
+downloaded via presigned URLs. Without these variables the app falls back to
+the local filesystem driver inside the `pacterra-data` volume.
+
+Verify: `docker compose logs minio-init` shows `bucket ready`, and
+`docker compose exec app npm run verify:deployment` passes.
+
 ## Updates
 
 ```bash

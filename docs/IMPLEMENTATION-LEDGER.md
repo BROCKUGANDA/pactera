@@ -20,6 +20,7 @@ Status: **2026-12-19** (extend-and-harden engagement, milestones M0–M4). This 
 - [x] Fail-open verified live with unreachable Redis/NATS URLs: pages and APIs returned 200 while logging errors.
 - [x] `prisma/schema.postgres.prisma` re-synced from the source schema and validated (`prisma validate`).
 - [x] `infra/docker-compose.yml` extended with MinIO (+ one-shot bucket creation) for S3-compatible document storage, and a pre-existing volume-name mismatch fixed (services referenced `pacterra-*` while volumes were declared as `pactera-*`, which would fail `docker compose up`).
+- [x] Production deploy stack (`deploy/docker-compose.yml`) now includes MinIO with a persistent volume, a `minio-init` bucket creator, an app `depends_on` health gate, and `/data/documents` for the local fallback; `deploy/.env.example` and `deploy/README.md` document the required credentials.
 - Docker is not installed in this environment → Postgres/Redis/NATS/Temporal/MinIO containers were not booted here. Wiring is unchanged, env-gated and fallback-tested; real-service integration remains to be re-run where Docker is available.
 
 ### M3 extensions
