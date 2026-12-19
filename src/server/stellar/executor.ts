@@ -268,11 +268,39 @@ class SorobanExecutor implements SettlementExecutor {
       // Simulation failures are deterministic eligibility failures, not outages.
       throw new AppError("SETTLEMENT_INELIGIBLE", `Contract ${opts.fn} simulation failed: ${message.slice(0, 300)}`);
     }
+    if (process.env.DEBUG_SOROBAN_AUTH) {
+      try {
+        console.log(
+          `[soroban-auth] ${opts.fn} unsigned=${JSON.stringify((assembled as unknown as { unsignedAddresses: (o: { includeDelegates: boolean }) => string[] }).unsignedAddresses({ includeDelegates: false }))}` +
+            ` needsNonInvoker=${JSON.stringify(assembled.needsNonInvokerSigningBy())}` +
+            ` signers=${JSON.stringify((opts.authSigners ?? []).map((s) => s.publicKey()))} submitter=${opts.submitter.publicKey()}`
+        );
+      } catch (debugErr) {
+        console.log(`[soroban-auth] ${opts.fn} introspection failed: ${(debugErr as Error).message}`);
+      }
+    }
     for (const signer of opts.authSigners ?? []) {
-      await assembled.signAuthEntries({
-        address: signer.publicKey(),
-        signAuthEntry: signer,
-      });
+      try {
+        await assembled.signAuthEntries({
+          address: signer.publicKey(),
+          signAuthEntry: signer,
+        });
+      } catch (err) {
+        // SDK v17 throws NoUnsignedNonInvokerAuthEntriesError when simulation
+        // returned no unsigned non-invoker entries (e.g. the deployed contract
+        // raises no separate issuer entry, or entries arrive pre-satisfied).
+        // The auth signer is then not needed; on-chain submission remains the
+        // authority and will reject deterministically if auth is truly missing.
+        const name = (err as Error)?.name ?? "";
+        const message = err instanceof Error ? err.message : String(err);
+        if (name.includes("NoUnsignedNonInvokerAuthEntries") || message.includes("No unsigned non-invoker auth entries")) {
+          console.warn(
+            `[soroban] ${opts.fn}: no unsigned non-invoker auth entries for ${signer.publicKey()} — proceeding to submit (simulation raised no separate entry)`
+          );
+          continue;
+        }
+        throw err;
+      }
     }
     await assembled.sign({
       signTransaction: async (txXdr: string) => {
@@ -478,9 +506,29 @@ class SorobanExecutor implements SettlementExecutor {
   async anchorEvidence(req: {
     agreementId: number; obligationKey: string; bundleRef: string;
     issuerKeypair: Keypair; contentHashHex: string;
-  }): Promise<{ txHash: string; pending: boolean }> {
+  }): Promise<{ txHash: string; pending: boolean; alreadyAnchored?: boolean }> {
     const ids = this.requireIds();
     const operator = operatorKeypair();
+    const contentHash = Buffer.from(req.contentHashHex.replace(/^0x/, ""), "hex");
+    // Idempotent re-anchor: the registry keys anchors by content hash alone and
+    // rejects duplicates (PacterraError::DuplicateEvidence = 19). Retried syncs
+    // and deterministic demo content therefore pre-check the existing anchor
+    // and report it as already anchored instead of failing simulation.
+    try {
+      const existing = (await this.view("evidence", ids.evidence, "get_anchor_raw", {
+        content_hash: contentHash,
+      })) as { revoked?: boolean } | null;
+      if (existing) {
+        if (existing.revoked) {
+          throw new AppError("SETTLEMENT_INELIGIBLE", "Evidence anchor exists on-chain but has been revoked");
+        }
+        return { txHash: "", pending: false, alreadyAnchored: true };
+      }
+    } catch (err) {
+      if (err instanceof AppError && err.code === "SETTLEMENT_INELIGIBLE") throw err;
+      // NotFound (#4) and other view failures fall through to the anchor invoke,
+      // which surfaces the authoritative simulation/submission result.
+    }
     const { txHash, pending } = await this.invoke({
       contractKey: "evidence",
       contractId: ids.evidence,
@@ -491,7 +539,7 @@ class SorobanExecutor implements SettlementExecutor {
         obligation_key: req.obligationKey,
         bundle_ref: req.bundleRef,
         issuer: req.issuerKeypair.publicKey(),
-        content_hash: Buffer.from(req.contentHashHex.replace(/^0x/, ""), "hex"),
+        content_hash: contentHash,
       },
       submitter: operator,
       authSigners: [req.issuerKeypair],

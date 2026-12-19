@@ -27,6 +27,15 @@ export const POST = route(async (ctx) => {
             title: z.string().min(1).max(200),
             content: z.string().min(1).max(10000),
             requirementKey: z.string().min(1).max(64),
+            // Optional document bytes (base64). Stored in the object store, not
+            // the database; the DB keeps key + sha256 for integrity re-checks.
+            document: z
+              .object({
+                filename: z.string().min(1).max(200),
+                mime: z.string().max(120).default("application/octet-stream"),
+                base64: z.string().min(1).max(700_000),
+              })
+              .optional(),
           })
         ).min(1).max(12),
       }),

@@ -32,7 +32,7 @@ export async function emitEvent(input: EmitEventInput): Promise<string> {
     },
   });
   // Publish asynchronously — never block the domain write on delivery.
-  void deliver(event.id);
+  void deliverEvent(event.id);
   void publishToNats(event);
   return event.id;
 }
@@ -65,7 +65,11 @@ async function publishToNats(event: {
       }
     })();
     const client = await natsPromise;
-    if (!client) return;
+    // Never cache a failed connection forever: clear so the next event retries.
+    if (!client) {
+      natsPromise = null;
+      return;
+    }
     const jetstream = client as NatsLike & { jetstream?: () => { publish(subject: string, data: Uint8Array, opts?: { msgID?: string }): Promise<unknown> } };
     const encoded = new TextEncoder().encode(
       JSON.stringify({
@@ -82,11 +86,20 @@ async function publishToNats(event: {
       await client.publish(`pacterra.events.${event.topic}`, encoded, { msgID: event.id });
     }
   } catch (err) {
+    // Drop the cached client so the next event reconnects instead of
+    // replaying every failure against a dead connection.
+    natsPromise = null;
     console.warn("[events] NATS publish failed (outbox remains source of truth):", err instanceof Error ? err.message : err);
   }
 }
 
-async function deliver(eventId: string): Promise<void> {
+/**
+ * Schedule webhook deliveries for a persisted domain event. Idempotent: the
+ * (endpointId, eventId) unique key absorbs replays from relay retries or
+ * duplicate worker dispatch, so a receiver never gets the same event twice
+ * from scheduling. Exported for the worker relay path and failure tests.
+ */
+export async function deliverEvent(eventId: string): Promise<void> {
   try {
     const event = await prisma.domainEvent.findUnique({ where: { id: eventId } });
     if (!event) return;
@@ -111,9 +124,11 @@ async function deliver(eventId: string): Promise<void> {
       endpoints
         .filter((e) => topicMatch(e.events))
         .map((endpoint) =>
-          prisma.webhookDelivery.create({
-            data: {
+          prisma.webhookDelivery.upsert({
+            where: { endpointId_eventId: { endpointId: endpoint.id, eventId: event.id } },
+            create: {
               endpointId: endpoint.id,
+              eventId: event.id,
               event: event.topic,
               payload: canonicalJson({
                 id: event.id,
@@ -126,6 +141,7 @@ async function deliver(eventId: string): Promise<void> {
                 createdAt: event.createdAt,
               }),
             },
+            update: {}, // already scheduled for this endpoint+event: replay-safe no-op
           })
         )
     );

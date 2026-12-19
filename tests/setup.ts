@@ -7,3 +7,7 @@ process.env.WORKER_TOKEN = "test-worker-token-for-pacterra-tests-32ch";
 process.env.PLATFORM_TREASURY_ADDRESS = "GB6OEV5B72WHWGOPIKCA326YDX7DHQ6EPMPJ4OQCAPOJQSSCAVY6RGSU";
 // NODE_ENV is managed by vitest (set to "test" automatically)
 process.env.STELLAR_NETWORK = "testnet";
+// Local document store in a disposable temp dir (never the repo tree).
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+process.env.PACTERRA_DOCUMENTS_DIR = join(tmpdir(), "pacterra-test-documents");

@@ -10,6 +10,7 @@ service activates only when its env var is set.
 | Redis    | `REDIS_URL=redis://127.0.0.1:6379` | Distributed rate limiting (fail-open to memory) |
 | NATS     | `NATS_URL=nats://127.0.0.1:4222` | JetStream publish of domain events (`pacterra.events.*`) |
 | Temporal | `TEMPORAL_ADDRESS=localhost:7233` | Worker loops in `apps/worker` (webhook dispatch + settlement confirmation) |
+| MinIO (S3) | `S3_ENDPOINT=http://127.0.0.1:9000` + `S3_BUCKET=pacterra-documents` + dev credentials | S3-compatible document storage for evidence/commercial documents (bucket auto-created by `minio-init`) |
 
 ```bash
 docker compose -f infra/docker-compose.yml up -d

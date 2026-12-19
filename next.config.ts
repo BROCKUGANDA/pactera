@@ -21,6 +21,7 @@ const csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   allowedDevOrigins: [appHost],
   serverExternalPackages: ["@prisma/client", "bcryptjs", "@stellar/stellar-sdk"],
   experimental: {

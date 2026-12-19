@@ -1,6 +1,50 @@
 # PACTERRA Implementation Ledger
 
-Status: **2026-12-15** (build period day 1). This ledger is maintained honestly — nothing below is marked complete unless it demonstrably works in this repository.
+Status: **2026-12-19** (extend-and-harden engagement, milestones M0–M4). This ledger is maintained honestly — nothing below is marked complete unless it demonstrably works in this repository.
+
+---
+
+## Update 2026-12-19 — M0 baseline · M1 testnet acceptance · M2 infra · M3 extensions · M4 verification
+
+### M0 baseline repairs (real regressions found and fixed)
+- [x] Local test database schema drift (`plan` column missing on `Organization`) → `prisma db push` against `prisma/db/test.db`; 25 previously failing tests now pass.
+- [x] Stale email test after commit 6b5a6c0 (Resend tag values encode `.` as `_`) → assertion corrected to the shipped behaviour.
+
+### M1 testnet E2E acceptance (soroban rail)
+- [x] Full journey re-executed on Stellar testnet: RFQ → quotes → award → agreement → dual acceptance → funding tx → evidence → verification → eligibility → release → dispute → independent resolution → second release → specification dispute → authorized refund → reconciliation 4/4 → AgentOS release BLOCKED. Fresh hashes in `docs/DEPLOYMENT-EVIDENCE.md`.
+- [x] **Bug found & fixed:** evidence anchoring failed on re-runs (`PacterraError::DuplicateEvidence` = 19) because the Evidence Registry keys anchors by content hash alone and demo content was deterministic. `anchorEvidence` now pre-checks the existing anchor (idempotent, revoked anchors still error) and the demo adds a per-run nonce to evidence content. Zero sync failures on the final run.
+- [x] Soroban auth-entry signing hardened: introspection behind `DEBUG_SOROBAN_AUTH`; the SDK's "no unsigned non-invoker entries" case is tolerated (on-chain submission stays authoritative) instead of aborting before submit.
+
+### M2 production infrastructure
+- [x] **Bug found & fixed:** the Redis limiter and NATS publisher cached a failed connection forever. Both now drop the cached client on failure/error and reconnect on the next request; Redis client `error` events are handled (no unhandled-event crash).
+- [x] Fail-open verified live with unreachable Redis/NATS URLs: pages and APIs returned 200 while logging errors.
+- [x] `prisma/schema.postgres.prisma` re-synced from the source schema and validated (`prisma validate`).
+- [x] `infra/docker-compose.yml` extended with MinIO (+ one-shot bucket creation) for S3-compatible document storage, and a pre-existing volume-name mismatch fixed (services referenced `pacterra-*` while volumes were declared as `pactera-*`, which would fail `docker compose up`).
+- Docker is not installed in this environment → Postgres/Redis/NATS/Temporal/MinIO containers were not booted here. Wiring is unchanged, env-gated and fallback-tested; real-service integration remains to be re-run where Docker is available.
+
+### M3 extensions
+- [x] **Failure-injection suite** (`tests/failure-modes.test.ts`, 9 tests): insufficient funds pre-flight, executor failure → FAILED (fresh authorization required for recovery), delayed confirmation polled never re-executed, RPC outage keeps SUBMITTED, expired agreement, adapter outage typed error, duplicate webhook scheduling, concurrent worker single dispatch, interrupted-worker reclaim.
+- [x] **Expiry enforced at runtime** (was only documented in the state machine): funding refuses expired agreements; release eligibility gains `agreement_not_expired`; refunds stay available as recovery.
+- [x] **Webhook hardening:** deliveries are unique per `(endpoint, event)` (replay-safe scheduling), dispatched via an atomic PENDING → SENDING claim (exactly-once under concurrent workers), stale claims reclaimed after 5 minutes.
+- [x] **Evidence document storage:** S3-compatible driver (SigV4 via node crypto, no SDK; presigned GET) or local filesystem driver; bytes never in the DB (key + sha256 + mime + size columns); expiring signed download URLs; integrity endpoint re-hashes stored bytes and flags tampering; API upload field + UI attach in the proof-bundle dialog.
+- [x] **Negotiation rounds:** alternating structured counteroffers (price/lead/terms/note) between buyer and supplier; tenancy + turn-order enforced; accept rewrites quote figures; thread API + Commerce dialog; every round audited and emitted as a domain event.
+- [x] **Smart Account Kit evaluation** documented (`docs/SMART-ACCOUNT-EVALUATION.md`): not adopted pending a public audit; WebAuthn passkeys remain.
+
+### M4 verification (this engagement)
+- [x] `npm run typecheck` clean (app, worker, paid-api)
+- [x] 86/86 vitest tests (13 files) · 8/8 Playwright E2E (Chromium) · `cargo test` contracts 57/57
+- [x] `npm run build` clean · `npm run verify:deployment` ALL CHECKS PASSED (Soroban RPC + Horizon + vault balances)
+- [x] Fresh SQLite database bootstraps from the schema (`prisma db push` on an empty file)
+
+### Honestly not covered
+- Live S3 bucket/MinIO roundtrip (presign structure is unit-tested; no bucket in this environment).
+- "Invalid asset issuer" is not applicable to the current native-XLM rail (no asset registry exists); it maps to future issued-asset support.
+- Conflicting attestations are not modelled as a first-class conflict; challenges cover contested evidence.
+- Negotiation rounds do not send email notifications yet (audit + domain events only).
+- Database-interruption and hard worker-kill chaos are simulated at the claim/outbox level, not via a real kill harness.
+- Mainnet remains blocked pending independent contract security review.
+
+---
 
 ## ✅ Completed & verified
 

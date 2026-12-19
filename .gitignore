@@ -21,6 +21,11 @@ dev.log
 upload/
 tool-results/
 download/
+test-results/
+playwright-report/
+test_snapshots/
+tmp-documents/
+documents/
 bun.lock
 .env.*
 !.env.example

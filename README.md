@@ -20,8 +20,10 @@ The core concept is the **Proof-Carrying Transaction**: every settlement is conn
 | --- | --- | --- |
 | Organizations, members, RBAC, sessions | ✅ Working | httpOnly cookie sessions, hashed passwords, permission matrix, tenant isolation on every query |
 | Procurement → quotes → comparison → award | ✅ Working | Disclosed scoring methodology; buyers decide |
+| Structured negotiation rounds | ✅ Working | Alternating counteroffers (price/lead/terms/note) between both parties; turn order + tenancy enforced; accept rewrites the quote; every round audited |
 | Agreement Studio + Obligation Graph editor | ✅ Working | Dependency DAG with cycle rejection, allocations must sum to total, evidence requirements per milestone |
 | Proof Network (bundles, hashes, signatures, review, challenges) | ✅ Working | SHA-256 content hashes, ed25519 signatures by issuer attestation keys, buyer/verifier review, challenge workflow |
+| Evidence document storage | ✅ Working | S3-compatible driver (SigV4, no SDK) or local filesystem; bytes never in the DB (key + sha256 only); expiring signed downloads; integrity endpoint re-hashes stored bytes |
 | Settlement Engine (escrow, funding, milestone release, refunds) | ✅ Working | Deterministic eligibility (6 checks), approval gates, idempotency keys, receipt per transaction |
 | **Real Stellar testnet settlement** | ✅ Working | Native escrow rail: funding, releases and refunds are REAL XLM payments between provisioned accounts — hashes in `docs/DEPLOYMENT-EVIDENCE.md` |
 | Soroban contract suite | ✅ Working (testnet) | 6 contracts built (`wasm32v1-none`), deployed to Stellar testnet, and exercised end-to-end via `SETTLEMENT_EXECUTOR=soroban` (fund → evidence → verify → release → dispute → refund). Contract ids + tx hashes in `docs/DEPLOYMENT-EVIDENCE.md`; rebuild/redeploy via `contracts/build.ps1|sh` + `scripts/deploy-soroban.mjs` |
@@ -36,9 +38,9 @@ The core concept is the **Proof-Carrying Transaction**: every settlement is conn
 | Branded transactional email (Resend) | ✅ Working | Orbital-Atlas branded emails for every flow — welcome/trial, invites, passkeys, billing lifecycle, agreement lifecycle, evidence, settlement releases/refunds, disputes, procurement awards, AgentOS purchases/policy denials — sent to the acting user and organization owners/admins, logged in `EmailLog`; unset key = safe no-op |
 | Audit trail (hash-chained, tamper-evident) | ✅ Working | Chain verification walks every entry; breakage is detected |
 | 3D Orbit Engine | ✅ Working | R3F scene driven by live agreement state; quality tiers + static fallback |
-| Tests | ✅ 42 unit/domain + 8 E2E passing | Money precision, security/adversarial, state machines, audit chain, RBAC, CAS concurrency, SoD, agent budgets, export/webhook hardening; Playwright sign-in/unauthorized/journey smoke |
+| Tests | ✅ 86 unit/domain + 8 E2E passing | Money precision, security/adversarial, state machines, audit chain, RBAC, CAS concurrency, SoD, agent budgets, export/webhook hardening, failure injection (insufficient funds, expired agreement, RPC outage, delayed confirmation, duplicate webhook, worker crash reclaim), negotiation rounds, document storage; Playwright sign-in/unauthorized/journey smoke |
 
-**Intentionally deferred:** Smart Account Kit passkey accounts (client kits have not completed a public audit — WebAuthn passkeys over the existing session model are shipped instead, with password fallback), mainnet operation (testnet only; production requires an independent security review). PostgreSQL/Redis/NATS/Temporal are production wirings with in-process fallbacks (see `docs/ENVIRONMENT.md`); the demo path needs none of them.
+**Intentionally deferred:** Smart Account Kit passkey accounts (client kits have not completed a public audit — WebAuthn passkeys over the existing session model are shipped instead, with password fallback; see `docs/SMART-ACCOUNT-EVALUATION.md`), mainnet operation (testnet only; production requires an independent security review). PostgreSQL/Redis/NATS/Temporal are production wirings with in-process fallbacks (see `docs/ENVIRONMENT.md`); the demo path needs none of them.
 
 ## Quick start (judge path)
 

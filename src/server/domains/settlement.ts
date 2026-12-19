@@ -65,6 +65,26 @@ function feeFor(amountMinor: string): string {
 }
 
 /**
+ * Expiry is enforced at execution time, not only displayed: once expiryAt has
+ * passed, no new funds are accepted and releases become ineligible. Refunds
+ * stay available as the recovery path (never trapped funds).
+ */
+function isAgreementExpired(agreement: { expiryAt: Date | null; status: string }): boolean {
+  if (!agreement.expiryAt) return false;
+  if (["COMPLETED", "EXPIRED", "CANCELLED"].includes(agreement.status)) return false;
+  return agreement.expiryAt.getTime() < Date.now();
+}
+
+function assertNotExpired(agreement: { expiryAt: Date | null; status: string }): void {
+  if (isAgreementExpired(agreement)) {
+    throw new AppError(
+      "STATE_TRANSITION_INVALID",
+      `Agreement expired on ${agreement.expiryAt!.toISOString().slice(0, 10)} — no new funding or release; recovery via refund`
+    );
+  }
+}
+
+/**
  * Fee destination resolution: explicit env override wins; otherwise the
  * seeded "Platform fee treasury" account. Empty means unconfigured — a
  * fee-bearing instruction must never guess where protocol fees go.
@@ -465,6 +485,7 @@ export async function executeFunding(agreementId: string, actor: Actor, ip?: str
   if (agreement.buyerOrgId !== actor.orgId) {
     throw new AppError("TENANT_ISOLATION", "Funding belongs to the buying organization");
   }
+  assertNotExpired(agreement);
 
   const inFlight = agreement.instructions.find((i) => i.direction === "FUND" && (i.status === "SUBMITTED" || i.status === "PENDING"));
   if (inFlight) {
@@ -598,6 +619,12 @@ export async function evaluateReleaseEligibility(obligationId: string, actor?: A
 
   checks.push({ name: "agreement_funded", passed: agreement.status === "FUNDED" || agreement.status === "SETTLING", detail: `Agreement status ${agreement.status}` });
   checks.push({ name: "obligation_verified", passed: obligation.status === "VERIFIED", detail: `Obligation status ${obligation.status}` });
+  const expired = isAgreementExpired(agreement);
+  checks.push({
+    name: "agreement_not_expired",
+    passed: !expired,
+    detail: expired ? `Agreement expired ${agreement.expiryAt!.toISOString().slice(0, 10)}` : "Agreement within validity",
+  });
 
   const openDisputes = agreement.disputes.filter((d) => ["OPEN", "UNDER_REVIEW"].includes(d.status) && d.obligationId === obligation.id);
   checks.push({ name: "no_open_dispute", passed: openDisputes.length === 0, detail: openDisputes.length ? `${openDisputes.length} open dispute(s)` : "No open disputes" });

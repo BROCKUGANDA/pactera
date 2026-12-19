@@ -431,6 +431,19 @@ function SubmitEvidenceDialog({ obligationId, requirements, onClose }: { obligat
   const params = useParams<{ id: string }>();
   const reqs = JSON.parse(requirements || "[]") as { key: string; kind: string; title: string }[];
   const [items, setItems] = useState<Record<string, string>>({});
+  const [docs, setDocs] = useState<Record<string, { filename: string; mime: string; base64: string }>>({});
+  const attach = async (key: string, file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 512 * 1024) {
+      toast("err", "Document too large", "Attachments are capped at 512KB per evidence item.");
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    setDocs((d) => ({ ...d, [key]: { filename: file.name, mime: file.type || "application/octet-stream", base64: btoa(bin) } }));
+  };
   const submit = useMutation({
     mutationFn: () =>
       api.post("/api/v1/evidence", {
@@ -442,6 +455,7 @@ function SubmitEvidenceDialog({ obligationId, requirements, onClose }: { obligat
           title: r.title,
           content: items[r.key] || `${r.title} — content recorded ${new Date().toISOString()}`,
           requirementKey: r.key,
+          ...(docs[r.key] ? { document: docs[r.key] } : {}),
         })),
       }),
     onSuccess: (r) => {
@@ -459,6 +473,18 @@ function SubmitEvidenceDialog({ obligationId, requirements, onClose }: { obligat
         {reqs.map((r) => (
           <Field key={r.key} label={`${r.kind} — ${r.title}`}>
             <Textarea rows={2} value={items[r.key] ?? ""} onChange={(e) => setItems((s) => ({ ...s, [r.key]: e.target.value }))} placeholder="Describe the fulfilment fact, serial numbers, inspection results…" />
+            <div className="flex items-center gap-2 mt-1.5">
+              <label className="text-[11px] text-[#97A18B] cursor-pointer hover:text-[#F5F2E8] transition-colors">
+                <span className="inline-flex items-center gap-1.5"><Glyph name="evidence" size={12} /> Attach document (≤512KB)</span>
+                <input type="file" className="hidden" onChange={(e) => void attach(r.key, e.target.files?.[0])} />
+              </label>
+              {docs[r.key] && (
+                <span className="mono text-[10.5px] text-[#82AEDC] flex items-center gap-1.5">
+                  {docs[r.key].filename}
+                  <button type="button" onClick={() => setDocs((d) => { const next = { ...d }; delete next[r.key]; return next; })} className="text-[#E4656F]">remove</button>
+                </span>
+              )}
+            </div>
           </Field>
         ))}
         <div className="flex justify-end gap-2">

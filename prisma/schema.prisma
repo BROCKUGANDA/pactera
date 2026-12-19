@@ -8,6 +8,7 @@
 
 generator client {
   provider = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
 }
 
 datasource db {
@@ -191,8 +192,27 @@ model Quote {
   createdAt     DateTime           @default(now())
   request       ProcurementRequest @relation(fields: [requestId], references: [id])
   supplierOrg   Organization       @relation(fields: [supplierOrgId], references: [id])
+  negotiations  QuoteNegotiation[]
 
   @@index([requestId])
+}
+
+// Negotiation rounds on a quotation: structured counteroffers between the
+// buying and supplying organizations, each recorded (never a chat free-for-all).
+model QuoteNegotiation {
+  id           String   @id @default(cuid())
+  quoteId      String
+  authorOrgId  String
+  authorUserId String?
+  kind         String // COUNTEROFFER | ACCEPT | DECLINE
+  amountMinor  String   @default("")
+  leadTimeDays Int?
+  terms        String   @default("")
+  note         String   @default("")
+  createdAt    DateTime @default(now())
+  quote        Quote    @relation(fields: [quoteId], references: [id])
+
+  @@index([quoteId])
 }
 
 model PurchaseOrder {
@@ -341,6 +361,10 @@ model Evidence {
   requirementKey String       @default("")
   supersedesId   String       @default("")
   anchorTxHash   String       @default("") // evidence_registry anchor tx when executor=soroban
+  documentKey    String       @default("") // object-store key for attached document bytes
+  documentMime   String       @default("")
+  documentSize   Int          @default(0)
+  documentHash   String       @default("") // sha256 of stored bytes (re-verified on download)
   submittedAt    DateTime     @default(now())
   decidedAt      DateTime?
   bundle         ProofBundle? @relation(fields: [bundleId], references: [id])
@@ -612,16 +636,19 @@ model WebhookEndpoint {
 model WebhookDelivery {
   id            String          @id @default(cuid())
   endpointId    String
+  eventId       String? // domain event id when scheduled from the outbox (null for manual test fires)
   event         String
   payload       String
-  status        String          @default("PENDING") // PENDING | DELIVERED | FAILED
+  status        String          @default("PENDING") // PENDING | SENDING | DELIVERED | FAILED
   attempts      Int             @default(0)
   responseCode  Int?
   lastAttemptAt DateTime?
   createdAt     DateTime        @default(now())
   endpoint      WebhookEndpoint @relation(fields: [endpointId], references: [id])
 
+  @@unique([endpointId, eventId]) // one delivery per endpoint per event (replay-safe)
   @@index([endpointId])
+  @@index([status])
 }
 
 model Integration {

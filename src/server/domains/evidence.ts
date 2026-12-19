@@ -18,6 +18,16 @@ import { OBLIGATION_TRANSITIONS } from "@/server/state-machines";
 import { EvidenceRequirement } from "@/server/domains/agreements";
 import { sorobanRail } from "@/server/stellar/executor";
 import { keypairForRef } from "@/server/stellar/network";
+import { documentStore, sanitizeFilename, sha256Hex as sha256BytesHex } from "@/server/storage/documents";
+
+/** Max decoded document size accepted inline (base64 in a 1MB JSON body). */
+export const MAX_DOCUMENT_BYTES = 512 * 1024;
+
+export interface EvidenceDocumentInput {
+  filename: string;
+  mime: string;
+  base64: string;
+}
 
 export interface SubmitEvidenceInput {
   obligationId: string;
@@ -27,6 +37,7 @@ export interface SubmitEvidenceInput {
     title: string;
     content: string;
     requirementKey: string;
+    document?: EvidenceDocumentInput;
   }[];
 }
 
@@ -93,6 +104,19 @@ export async function submitProofBundle(input: SubmitEvidenceInput, actor: Actor
   for (const item of input.items) {
     const hash = evidenceHash(item);
     const sig = await signHash(hash, actor.orgId);
+    // Optional document bytes go to the object store, never into the DB row:
+    // the row keeps the key + sha256 so integrity is re-verifiable on download.
+    let doc: { key: string; mime: string; size: number; sha256: string } | null = null;
+    if (item.document) {
+      const bytes = Buffer.from(item.document.base64, "base64");
+      if (bytes.length === 0) throw new AppError("VALIDATION_ERROR", `Document "${item.document.filename}" is empty or not valid base64`);
+      if (bytes.length > MAX_DOCUMENT_BYTES) {
+        throw new AppError("VALIDATION_ERROR", `Document "${item.document.filename}" exceeds ${MAX_DOCUMENT_BYTES} bytes`);
+      }
+      const key = `evidence/${actor.orgId}/${randomToken(10)}/${sanitizeFilename(item.document.filename)}`;
+      const stored = await documentStore().put(key, bytes, item.document.mime || "application/octet-stream");
+      doc = { key: stored.key, mime: stored.mime, size: stored.size, sha256: stored.sha256 };
+    }
     const row = await prisma.evidence.create({
       data: {
         bundleId: bundle.id,
@@ -106,6 +130,7 @@ export async function submitProofBundle(input: SubmitEvidenceInput, actor: Actor
         issuerUserId: actor.type === "USER" ? actor.id : null,
         requirementKey: item.requirementKey,
         status: "SUBMITTED",
+        ...(doc ? { documentKey: doc.key, documentMime: doc.mime, documentSize: doc.size, documentHash: doc.sha256 } : {}),
       },
     });
     createdRows.push({ id: row.id, contentHash: row.contentHash });
@@ -131,10 +156,14 @@ export async function submitProofBundle(input: SubmitEvidenceInput, actor: Actor
           issuerKeypair,
           contentHashHex: row.contentHash,
         });
-        await prisma.evidence.update({
-          where: { id: row.id },
-          data: { anchorTxHash: anchored.txHash },
-        });
+        // Empty txHash + alreadyAnchored means the identical content hash was
+        // anchored previously (idempotent re-sync) — keep any existing hash.
+        if (anchored.txHash) {
+          await prisma.evidence.update({
+            where: { id: row.id },
+            data: { anchorTxHash: anchored.txHash },
+          });
+        }
       }
     } catch (err) {
       console.warn("[evidence] soroban sync failed (DB bundle persisted):", err);
@@ -357,6 +386,7 @@ export async function resolveChallenge(challengeId: string, actor: Actor, uphold
 
 export async function verifyIntegrity(evidenceId: string, orgId: string): Promise<{
   hashValid: boolean; signatureValid: boolean | null; signerAddress: string | null;
+  document: { attached: boolean; bytesValid: boolean | null; size: number; mime: string } | null;
 }> {
   const evidence = await prisma.evidence.findUnique({ where: { id: evidenceId } });
   if (!evidence) throw new AppError("NOT_FOUND", "Evidence not found");
@@ -382,7 +412,55 @@ export async function verifyIntegrity(evidenceId: string, orgId: string): Promis
       signatureValid = null;
     }
   }
-  return { hashValid, signatureValid, signerAddress };
+
+  // Attached document bytes are re-hashed from the store: integrity is proven
+  // against what is actually stored, not against the metadata row.
+  let document: { attached: boolean; bytesValid: boolean | null; size: number; mime: string } | null = null;
+  if (evidence.documentKey) {
+    document = { attached: true, bytesValid: null, size: evidence.documentSize, mime: evidence.documentMime };
+    try {
+      const stored = await documentStore().get(evidence.documentKey);
+      document.bytesValid = sha256BytesHex(stored.bytes) === evidence.documentHash;
+    } catch {
+      document.bytesValid = false; // unreadable document is a failed integrity check
+    }
+  }
+  return { hashValid, signatureValid, signerAddress, document };
+}
+
+/**
+ * Expiring download URL for an attached evidence document. Participants of the
+ * agreement only; the URL itself is the capability (signed / presigned).
+ */
+export async function evidenceDocumentUrl(
+  evidenceId: string,
+  orgId: string,
+  ttlSeconds = 300
+): Promise<{ url: string; expiresAt: string; store: string; mime: string; size: number; sha256: string }> {
+  const evidence = await prisma.evidence.findUnique({ where: { id: evidenceId } });
+  if (!evidence) throw new AppError("NOT_FOUND", "Evidence not found");
+  if (!evidence.documentKey) throw new AppError("NOT_FOUND", "No document attached to this evidence");
+  const obligation = await prisma.obligation.findUnique({ where: { id: evidence.obligationId }, include: { agreement: true } });
+  if (!obligation) throw new AppError("NOT_FOUND", "Obligation not found");
+  const agreement = obligation.agreement;
+  if (![agreement.orgId, agreement.buyerOrgId, agreement.supplierOrgId, agreement.verifierOrgId ?? ""].includes(orgId)) {
+    throw new AppError("TENANT_ISOLATION", "Evidence belongs to another agreement");
+  }
+  const signed = await documentStore().signedUrl(evidence.documentKey, ttlSeconds);
+  return {
+    url: signed.url,
+    expiresAt: signed.expiresAt,
+    store: signed.store,
+    mime: evidence.documentMime,
+    size: evidence.documentSize,
+    sha256: evidence.documentHash,
+  };
+}
+
+/** Bytes for a verified signed download (local driver serves these itself). */
+export async function readStoredDocument(key: string): Promise<{ bytes: Buffer; mime: string }> {
+  const stored = await documentStore().get(key);
+  return stored;
 }
 
 export async function listBundlesForOrg(orgId: string) {

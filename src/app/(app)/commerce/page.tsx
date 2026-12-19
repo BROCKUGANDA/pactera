@@ -42,6 +42,7 @@ export default function CommercePage() {
   const [compareId, setCompareId] = useState<string | null>(null);
   const [quoteFor, setQuoteFor] = useState<Request | null>(null);
   const [detail, setDetail] = useState<Request | null>(null);
+  const [negotiateQuote, setNegotiateQuote] = useState<Quote | null>(null);
 
   // ?new=rfq deep-link opens the create dialog (command palette quick action)
   useEffect(() => {
@@ -180,9 +181,15 @@ export default function CommercePage() {
               {r.quotes.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-[rgba(151,161,139,0.1)] flex flex-wrap gap-2">
                   {r.quotes.map((q) => (
-                    <span key={q.id} className="mono text-[10.5px] px-2 py-1 rounded-md border border-[rgba(151,161,139,0.18)] text-[#C8CCBB]">
+                    <button
+                      key={q.id}
+                      type="button"
+                      onClick={() => setNegotiateQuote(q)}
+                      title="Open the structured negotiation thread"
+                      className="mono text-[10.5px] px-2 py-1 rounded-md border border-[rgba(151,161,139,0.18)] text-[#C8CCBB] hover:border-[rgba(232,138,92,0.45)] hover:text-[#F5F2E8] transition-colors"
+                    >
                       {q.supplierOrg?.name ?? "supplier"} · {formatMinor(q.amountMinor, q.currency)} {q.currency} · {q.leadTimeDays}d
-                    </span>
+                    </button>
                   ))}
                 </div>
               )}
@@ -202,11 +209,13 @@ export default function CommercePage() {
         onClose={() => setCompareId(null)}
         onAward={(q) => award.mutate(q)}
         onDecide={(id, decision) => decide.mutate({ quoteId: id, decision })}
+        onNegotiate={(q) => setNegotiateQuote(q)}
         deciding={decide.isPending}
         awarding={award.isPending}
         error={award.error ? (award.error as Error).message : undefined}
       />
       <RequestDetailDialog request={detail} onClose={() => setDetail(null)} />
+      <NegotiationDialog quote={negotiateQuote} isBuyer={isBuyer} onClose={() => setNegotiateQuote(null)} />
     </div>
   );
 }
@@ -309,11 +318,12 @@ function QuoteDialog({ request, onClose }: { request: Request | null; onClose: (
 }
 
 function ComparisonDialog({
-  comparison, requestId, loading, onClose, onAward, onDecide, deciding, awarding, error,
+  comparison, requestId, loading, onClose, onAward, onDecide, onNegotiate, deciding, awarding, error,
 }: {
   comparison?: Comparison; requestId: string | null; loading: boolean;
   onClose: () => void; onAward: (quoteId: string) => void;
   onDecide: (quoteId: string, decision: "SHORTLISTED" | "REJECTED") => void;
+  onNegotiate: (quote: Quote) => void;
   deciding: boolean; awarding: boolean; error?: string;
 }) {
   if (!requestId) return null;
@@ -349,6 +359,21 @@ function ComparisonDialog({
                           <Button size="sm" variant="danger" glyph="close" loading={deciding} onClick={() => onDecide(q.id, "REJECTED")} disabled={awarding}>Reject</Button>
                         </>
                       )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        glyph="quote"
+                        onClick={() =>
+                          onNegotiate({
+                            id: q.id, supplierOrgId: "", supplierOrg: { name: q.supplierName },
+                            amountMinor: q.amountMinor, currency: "XLM", leadTimeDays: q.leadTimeDays,
+                            terms: q.terms, status: q.status,
+                          })
+                        }
+                        disabled={q.status === "ACCEPTED" || q.status === "REJECTED"}
+                      >
+                        Negotiate
+                      </Button>
                       <Button size="sm" variant="gold" glyph="check" loading={awarding} onClick={() => onAward(q.id)} disabled={q.status === "ACCEPTED" || q.status === "REJECTED"}>
                         Award
                       </Button>
@@ -483,6 +508,110 @@ function CreateCatalogItemDialog({ open, onClose }: { open: boolean; onClose: ()
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button glyph="plus" loading={create.isPending} disabled={!form.sku || !form.name || !form.price} onClick={() => create.mutate()}>Publish item</Button>
         </div>
+      </div>
+    </Dialog>
+  );
+}
+
+
+// ── Negotiation thread ───────────────────────────────────────────────────────
+// Structured, alternating counteroffers between buyer and supplier. The server
+// enforces turn order and party membership; this dialog renders the thread and
+// submits the next round.
+interface NegotiationRow {
+  id: string; authorOrgId: string; authorOrgName: string; fromBuyer: boolean;
+  kind: "COUNTEROFFER" | "ACCEPT" | "DECLINE"; amountMinor: string;
+  leadTimeDays: number | null; terms: string; note: string; createdAt: string;
+}
+
+function NegotiationDialog({ quote, isBuyer, onClose }: { quote: Quote | null; isBuyer: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [form, setForm] = useState({ amount: "", leadTimeDays: "", note: "" });
+  const thread = useQuery<{ negotiations: NegotiationRow[] }>({
+    queryKey: ["negotiations", quote?.id],
+    queryFn: () => api.get(`/api/v1/procurement/negotiations/${quote!.id}`),
+    enabled: !!quote,
+  });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["negotiations", quote?.id] });
+    qc.invalidateQueries({ queryKey: ["compare"] });
+    qc.invalidateQueries({ queryKey: ["procurement"] });
+  };
+  const counter = useMutation({
+    mutationFn: () =>
+      api.post("/api/v1/procurement", {
+        action: "counter_quote",
+        quoteId: quote!.id,
+        amountMinor: toMinor(form.amount || "0", "XLM"),
+        leadTimeDays: form.leadTimeDays ? Number(form.leadTimeDays) : undefined,
+        note: form.note,
+      }),
+    onSuccess: () => {
+      feedbackTone("confirm");
+      toast("ok", "Counteroffer sent", "The counterparty must respond before the next round.");
+      setForm({ amount: "", leadTimeDays: "", note: "" });
+      invalidate();
+    },
+    onError: (e) => toast("err", "Counteroffer failed", (e as Error).message),
+  });
+  const respond = useMutation({
+    mutationFn: (accept: boolean) =>
+      api.post("/api/v1/procurement", { action: "respond_negotiation", quoteId: quote!.id, accept, note: form.note }),
+    onSuccess: (r) => {
+      const accepted = (r as { negotiation: { kind: string } }).negotiation.kind === "ACCEPT";
+      feedbackTone(accepted ? "confirm" : "warn");
+      toast(accepted ? "ok" : "err", accepted ? "Counteroffer accepted" : "Counteroffer declined", accepted ? "The quotation now carries the negotiated figures." : "The thread is recorded; either side may send a new offer.");
+      setForm({ amount: "", leadTimeDays: "", note: "" });
+      invalidate();
+    },
+    onError: (e) => toast("err", "Response failed", (e as Error).message),
+  });
+  if (!quote) return null;
+  const rows = thread.data?.negotiations ?? [];
+  const lastCounter = [...rows].reverse().find((r) => r.kind === "COUNTEROFFER");
+  const myTurn = !lastCounter || lastCounter.fromBuyer !== isBuyer;
+  return (
+    <Dialog open onOpenChange={onClose} title="Negotiation thread" description={`${quote.supplierOrg?.name ?? "Quotation"} · current ${formatMinor(quote.amountMinor, quote.currency)} ${quote.currency} · ${quote.leadTimeDays}d lead`} wide>
+      <div className="flex flex-col gap-3">
+        {thread.isLoading ? <Skeleton h={140} /> : rows.length === 0 ? (
+          <EmptyState glyph="quote" title="No negotiation rounds yet" detail="Send a structured counteroffer instead of revising the quote blindly: price, lead time and a note are recorded per round." />
+        ) : (
+          <ol className="flex flex-col gap-2 max-h-[280px] overflow-y-auto pr-1">
+            {rows.map((r) => (
+              <li key={r.id} className={`panel px-3.5 py-2.5 border-l-2 ${r.kind === "ACCEPT" ? "border-l-[#58D9A0]" : r.kind === "DECLINE" ? "border-l-[#E4656F]" : r.fromBuyer ? "border-l-[#E88A5C]" : "border-l-[#B49BD9]"}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] text-[#F5F2E8]">
+                    {r.authorOrgName} <span className="text-[#6E7A62]">({r.fromBuyer ? "buyer" : "supplier"})</span>
+                  </span>
+                  <span className="mono text-[10px] text-[#6E7A62]">{new Date(r.createdAt).toLocaleString()}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mt-1">
+                  <span className={`chip ${r.kind === "ACCEPT" ? "chip-verified" : r.kind === "DECLINE" ? "chip-dispute" : "chip-muted"}`}>{r.kind}</span>
+                  {r.amountMinor && <span className="tabular text-[12.5px] text-[#DCB264]">{formatMinor(r.amountMinor, "XLM")} XLM</span>}
+                  {r.leadTimeDays && <span className="text-[11.5px] text-[#97A18B]">{r.leadTimeDays}d lead</span>}
+                </div>
+                {r.note && <p className="text-[12px] text-[#C8CCBB] mt-1 whitespace-pre-wrap">{r.note}</p>}
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="grid grid-cols-3 gap-3 border-t border-[rgba(151,161,139,0.12)] pt-3">
+          <Field label="Counter price (XLM)"><Input type="number" step="0.0000001" min={0} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder={formatMinor(quote.amountMinor, quote.currency)} /></Field>
+          <Field label="Lead time (days)"><Input type="number" min={1} value={form.leadTimeDays} onChange={(e) => setForm({ ...form, leadTimeDays: e.target.value })} placeholder={String(quote.leadTimeDays)} /></Field>
+          <Field label="Note"><Input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} placeholder="Why this round is fair…" /></Field>
+        </div>
+        <div className="flex justify-end gap-2">
+          {lastCounter && !myTurn && (
+            <>
+              <Button variant="danger" glyph="close" loading={respond.isPending} onClick={() => respond.mutate(false)}>Decline counter</Button>
+              <Button variant="gold" glyph="check" loading={respond.isPending} onClick={() => respond.mutate(true)}>Accept counter</Button>
+            </>
+          )}
+          <Button glyph="quote" loading={counter.isPending} disabled={!form.amount || !myTurn} onClick={() => counter.mutate()}>
+            {myTurn ? "Send counteroffer" : "Awaiting counterparty"}
+          </Button>
+        </div>
+        {!myTurn && <p className="text-[11px] text-[#6E7A62]">Your last offer is on the table. Accept, decline or wait for the counterparty to respond.</p>}
       </div>
     </Dialog>
   );

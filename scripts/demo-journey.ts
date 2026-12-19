@@ -48,6 +48,11 @@ const log = (s = "") => {
 
 async function main() {
   await preloadDevKeys();
+  // Per-run nonce in evidence content: the Evidence Registry keys anchors by
+  // content hash alone (DuplicateEvidence on re-anchor), so deterministic demo
+  // content would collide on every re-run. Fresh content => fresh hashes.
+  const runNonce = new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14);
+  const evidenceTag = ` [demo run ${runNonce}]`;
   const buyerUser = await prisma.user.findUnique({ where: { email: "amina@heliosgrid.demo" } });
   const approverUser = await prisma.user.findUnique({ where: { email: "ops@heliosgrid.demo" } });
   const supplierUser = await prisma.user.findUnique({ where: { email: "kofi@afrisolar.demo" } });
@@ -210,8 +215,8 @@ async function main() {
       obligationId: m1!.id,
       bundleName: "Dispatch bundle — 40 inverters",
       items: [
-        { kind: "ATTESTATION", title: "Signed dispatch attestation", requirementKey: "DISPATCH_ATTESTATION", content: "AfriSolar Manufacturing certifies: 40 × AS-HINV-5K hybrid inverters packed and dispatched from Athi River facility on this date. Issued under export license EX-2291. Issuer: Kofi Mensah, Export Sales Director." },
-        { kind: "SERIALS", title: "Equipment serial numbers", requirementKey: "SERIALS", content: Array.from({ length: 40 }, (_, i) => `AS5K-2026-${String(10000 + i).slice(1)}`).join(", ") },
+        { kind: "ATTESTATION", title: "Signed dispatch attestation", requirementKey: "DISPATCH_ATTESTATION", content: "AfriSolar Manufacturing certifies: 40 × AS-HINV-5K hybrid inverters packed and dispatched from Athi River facility on this date. Issued under export license EX-2291. Issuer: Kofi Mensah, Export Sales Director." + evidenceTag },
+        { kind: "SERIALS", title: "Equipment serial numbers", requirementKey: "SERIALS", content: Array.from({ length: 40 }, (_, i) => `AS5K-2026-${String(10000 + i).slice(1)}`).join(", ") + evidenceTag },
       ],
     },
     supplier
@@ -238,8 +243,8 @@ async function main() {
       obligationId: m2!.id,
       bundleName: "Delivery bundle — Kitui site",
       items: [
-        { kind: "ATTESTATION", title: "Delivery attestation", requirementKey: "DELIVERY_ATTESTATION", content: "AfriSolar certifies delivery of 40 × AS-HINV-5K to Kitui site warehouse. Transporter: Simba Logistics, GRN 8841." },
-        { kind: "ACCEPTANCE", title: "Buyer acceptance record", requirementKey: "BUYER_ACCEPTANCE", content: "Provisional acceptance by Helios Grid site engineer; 3 units show transit damage to mounting brackets pending assessment." },
+        { kind: "ATTESTATION", title: "Delivery attestation", requirementKey: "DELIVERY_ATTESTATION", content: "AfriSolar certifies delivery of 40 × AS-HINV-5K to Kitui site warehouse. Transporter: Simba Logistics, GRN 8841." + evidenceTag },
+        { kind: "ACCEPTANCE", title: "Buyer acceptance record", requirementKey: "BUYER_ACCEPTANCE", content: "Provisional acceptance by Helios Grid site engineer; 3 units show transit damage to mounting brackets pending assessment." + evidenceTag },
       ],
     },
     supplier
@@ -273,8 +278,8 @@ async function main() {
       obligationId: m3!.id,
       bundleName: "Installation inspection — Meridian",
       items: [
-        { kind: "INSPECTION", title: "Independent inspection report", requirementKey: "INSPECTION", content: "Meridian Inspection Group report MIG-2026-1183: 2 inverters failed load test at commissioning; units 1004 and 1022 do not hold rated output. Recommendation: remedy on site or refund milestone." },
-        { kind: "DECLARATION", title: "Installer declaration", requirementKey: "INSTALL_DECL", content: "Installation crew declares commissioning attempted; two units pending manufacturer RMA." },
+        { kind: "INSPECTION", title: "Independent inspection report", requirementKey: "INSPECTION", content: "Meridian Inspection Group report MIG-2026-1183: 2 inverters failed load test at commissioning; units 1004 and 1022 do not hold rated output. Recommendation: remedy on site or refund milestone." + evidenceTag },
+        { kind: "DECLARATION", title: "Installer declaration", requirementKey: "INSTALL_DECL", content: "Installation crew declares commissioning attempted; two units pending manufacturer RMA." + evidenceTag },
       ],
     },
     verifier

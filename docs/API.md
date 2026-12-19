@@ -23,8 +23,9 @@ Base path `/api/v1`. JSON in/out. Sessions via httpOnly cookie; machine routes a
 
 ## Commerce
 | GET | `/procurement` | requests + quotes (buyer) or open marketplace (supplier) |
-| POST | `/procurement` | `create_request` · `submit_quote` · `award` |
+| POST | `/procurement` | `create_request` · `submit_quote` · `award` · `decide_quote` · `clone_request` · `cancel_request` · `counter_quote` · `respond_negotiation` |
 | GET | `/procurement/compare/{requestId}` | comparative analysis + methodology |
+| GET | `/procurement/negotiations/{quoteId}` | negotiation thread (both parties only; rounds alternate sides) |
 
 ## Agreements
 | GET | `/agreements` · `/agreements?id=` | list / detail |
@@ -37,8 +38,10 @@ Base path `/api/v1`. JSON in/out. Sessions via httpOnly cookie; machine routes a
 
 ## Evidence
 | GET | `/evidence` | bundles visible to the org |
-| POST | `/evidence` | `submit_bundle` · `review` · `challenge` · `resolve_challenge` · `correct` |
-| GET | `/evidence/integrity/{id}` | hash validity + issuer signature verification |
+| POST | `/evidence` | `submit_bundle` (items may include `document: {filename, mime, base64}` ≤512KB) · `review` · `challenge` · `resolve_challenge` · `correct` |
+| GET | `/evidence/integrity/{id}` | hash validity + issuer signature verification + stored-document byte re-hash |
+| GET | `/evidence/{id}/document` | expiring download URL (participants only) |
+| GET | `/documents/download?key&exp&sig` | capability-authenticated document download (local store serves bytes; S3 redirects to a presigned URL) |
 
 ## Settlement
 | GET | `/settlement` | escrow accounts |

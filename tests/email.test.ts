@@ -152,7 +152,8 @@ describe("sendBrandedEmail (Resend stubbed)", () => {
     expect(captured!.body.to).toEqual(["amina@example.com", "kofi@example.com"]);
     expect(String(captured!.body.subject)).toContain("activated");
     expect(String(captured!.body.html)).toContain("PACTERRA");
-    expect(captured!.body.tags).toEqual([{ name: "event", value: "billing.activated" }]);
+    // Resend tag values reject dots — send.ts encodes "." as "_" (commit 6b5a6c0).
+    expect(captured!.body.tags).toEqual([{ name: "event", value: "billing_activated" }]);
   });
 
   it("records upstream failure without throwing", async () => {

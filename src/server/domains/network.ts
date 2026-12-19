@@ -321,8 +321,19 @@ async function assertWebhookUrlSafe(rawUrl: string): Promise<void> {
   }
 }
 
-/** Deliver pending webhook entries with HMAC signature headers. Designed for the worker loop. */
+/**
+ * Deliver pending webhook entries with HMAC signature headers. Designed for
+ * the worker loop. Each delivery is atomically claimed (PENDING → SENDING)
+ * before any HTTP request, so concurrent workers can never send the same
+ * webhook twice. A crashed worker's claims are reclaimed after 5 minutes.
+ */
 export async function deliverPendingWebhooks(limit = 20): Promise<{ delivered: number; failed: number }> {
+  // Reclaim deliveries abandoned by an interrupted worker (crash between
+  // claim and completion). Attempts are preserved for the retry budget.
+  await prisma.webhookDelivery.updateMany({
+    where: { status: "SENDING", lastAttemptAt: { lt: new Date(Date.now() - 5 * 60_000) } },
+    data: { status: "PENDING" },
+  });
   const pending = await prisma.webhookDelivery.findMany({
     where: { status: "PENDING", attempts: { lt: 5 } },
     take: limit,
@@ -330,6 +341,12 @@ export async function deliverPendingWebhooks(limit = 20): Promise<{ delivered: n
   });
   let delivered = 0, failed = 0;
   for (const d of pending) {
+    // CAS claim: exactly one worker wins; losers skip without sending.
+    const claimed = await prisma.webhookDelivery.updateMany({
+      where: { id: d.id, status: "PENDING", attempts: d.attempts },
+      data: { status: "SENDING", lastAttemptAt: new Date() },
+    });
+    if (claimed.count !== 1) continue;
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const signature = hmacHex(d.endpoint.secretHash, `${timestamp}.${d.payload}`);
     try {

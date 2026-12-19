@@ -87,9 +87,12 @@ class RedisLimiter implements Limiter {
         // Variable specifier: `redis` is an optional deployment dependency.
         const spec = "redis";
         const mod = (await import(/* webpackIgnore: true */ spec)) as {
-          createClient: (opts: { url: string }) => RedisLikeClient;
+          createClient: (opts: { url: string }) => RedisLikeClient & { on?: (e: string, cb: (err: Error) => void) => void };
         };
         const client = mod.createClient({ url: this.url });
+        // node-redis surfaces socket errors as 'error' events; an unhandled
+        // one would crash the process instead of failing open.
+        client.on?.("error", (err) => console.warn("[limiter] Redis client error (failing open):", err.message));
         await client.connect();
         return client;
       } catch (err) {
@@ -97,7 +100,10 @@ class RedisLimiter implements Limiter {
         return null;
       }
     })();
-    return this.clientPromise;
+    const client = await this.clientPromise;
+    // Never cache a failed connection forever: clear so the next request retries.
+    if (!client) this.clientPromise = null;
+    return client;
   }
 
   async consume(key: string, limit: number, windowMs: number): Promise<boolean> {
@@ -113,6 +119,7 @@ class RedisLimiter implements Limiter {
       await client.expire(redisKey, Math.ceil(windowMs / 1000) + 5);
       return true;
     } catch {
+      this.clientPromise = null; // dead connection: reconnect on next request
       return this.fallback.consume(key, limit, windowMs);
     }
   }

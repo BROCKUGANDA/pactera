@@ -10,8 +10,12 @@ import {
   cloneRequest,
   cancelRequest,
   procurementStats,
+  counterQuote,
+  respondToNegotiation,
   ProcurementRequestSchema,
   QuoteSchema,
+  CounterOfferSchema,
+  NegotiationResponseSchema,
 } from "@/server/domains/procurement";
 import { AppError } from "@/server/errors";
 import { hasPermission, type Permission } from "@/server/rbac";
@@ -46,8 +50,23 @@ export const POST = route(async (ctx) => {
       z.object({ action: z.literal("decide_quote"), quoteId: z.string(), decision: z.enum(["SHORTLISTED", "REJECTED"]) }),
       z.object({ action: z.literal("clone_request"), requestId: z.string() }),
       z.object({ action: z.literal("cancel_request"), requestId: z.string() }),
+      z.object({ action: z.literal("counter_quote") }).and(CounterOfferSchema),
+      z.object({ action: z.literal("respond_negotiation") }).and(NegotiationResponseSchema),
     ])
   );
+  if (input.action === "counter_quote" || input.action === "respond_negotiation") {
+    // Either side of the negotiation may act; the domain enforces party membership
+    // and turn order, so only a baseline commercial permission is checked here.
+    if (!hasPermission(ctx.role, "quote.submit") && !hasPermission(ctx.role, "quote.evaluate")) {
+      throw new AppError("FORBIDDEN", `Role ${ctx.role} cannot participate in negotiations`);
+    }
+    if (input.action === "counter_quote") {
+      const { action: _a, ...rest } = input;
+      return counterQuote(rest, ctx.actor, ctx.ip);
+    }
+    const { action: _a, ...rest } = input;
+    return respondToNegotiation(rest, ctx.actor, ctx.ip);
+  }
   const needed = ACTION_PERMISSIONS[input.action];
   if (!needed || !hasPermission(ctx.role, needed)) {
     throw new AppError("FORBIDDEN", `Role ${ctx.role} lacks permission ${needed ?? "unknown action"}`);

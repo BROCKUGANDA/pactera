@@ -17,6 +17,18 @@ const schema = z.object({
   ERP_API_KEY: z.string().default(""),
   LOGISTICS_URL: z.string().default(""),
   LOGISTICS_API_KEY: z.string().default(""),
+  // Document/evidence storage: S3-compatible when bucket+credentials are set,
+  // otherwise the local filesystem driver (see src/server/storage/documents.ts).
+  PACTERRA_DOCUMENTS_DIR: z.string().default(""),
+  S3_ENDPOINT: z.string().default(""),
+  S3_REGION: z.string().default("us-east-1"),
+  S3_BUCKET: z.string().default(""),
+  S3_ACCESS_KEY_ID: z.string().default(""),
+  S3_SECRET_ACCESS_KEY: z.string().default(""),
+  S3_FORCE_PATH_STYLE: z
+    .string()
+    .default("true")
+    .transform((v) => v === "true"),
   OTEL_EXPORTER_OTLP_ENDPOINT: z.string().default(""),
   SENTRY_DSN: z.string().default(""),
   PAID_API_URL: z.string().default(""), // apps/paid-api sidecar base URL (x402/MPP)

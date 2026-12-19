@@ -327,6 +327,137 @@ export async function cancelRequest(requestId: string, actor: Actor, ip?: string
   return { status: "CANCELLED" };
 }
 
+// ── Negotiation rounds ───────────────────────────────────────────────────────
+// Structured counteroffers between the buying and supplying organizations.
+// Every round is recorded; the thread alternates sides (a party never counters
+// its own last offer). Accepting a counteroffer rewrites the quote figures.
+
+export const CounterOfferSchema = z.object({
+  quoteId: z.string(),
+  amountMinor: z.string().regex(/^\d+$/),
+  leadTimeDays: z.number().int().min(1).max(365).optional(),
+  terms: z.string().max(4000).optional(),
+  note: z.string().max(2000).default(""),
+});
+export type CounterOfferInput = z.infer<typeof CounterOfferSchema>;
+
+export const NegotiationResponseSchema = z.object({
+  quoteId: z.string(),
+  accept: z.boolean(),
+  note: z.string().max(2000).default(""),
+});
+export type NegotiationResponseInput = z.infer<typeof NegotiationResponseSchema>;
+
+/** Load a quote and assert the caller belongs to one of the two parties. */
+async function loadQuoteForParty(quoteId: string, orgId: string) {
+  const quote = await prisma.quote.findUnique({ where: { id: quoteId }, include: { request: true } });
+  if (!quote) throw new AppError("NOT_FOUND", "Quote not found");
+  const isBuyer = quote.request.orgId === orgId;
+  const isSupplier = quote.supplierOrgId === orgId;
+  if (!isBuyer && !isSupplier) throw new AppError("TENANT_ISOLATION", "Quote belongs to another negotiation");
+  return { quote, isBuyer, isSupplier };
+}
+
+export async function counterQuote(input: CounterOfferInput, actor: Actor, ip?: string) {
+  const { quote, isBuyer } = await loadQuoteForParty(input.quoteId, actor.orgId);
+  if (["ACCEPTED", "REJECTED"].includes(quote.status)) {
+    throw new AppError("STATE_TRANSITION_INVALID", `Quote is ${quote.status} — negotiation closed`);
+  }
+  if (cmpMinor(input.amountMinor, "0") <= 0) throw new AppError("VALIDATION_ERROR", "Counteroffer amount must be positive");
+  const last = await prisma.quoteNegotiation.findFirst({ where: { quoteId: quote.id }, orderBy: { createdAt: "desc" } });
+  if (last?.authorOrgId === actor.orgId) {
+    throw new AppError("CONFLICT", "Your offer is awaiting the counterparty — they must respond before you can counter again");
+  }
+  const round = (await prisma.quoteNegotiation.count({ where: { quoteId: quote.id, kind: "COUNTEROFFER" } })) + 1;
+  const row = await prisma.quoteNegotiation.create({
+    data: {
+      quoteId: quote.id,
+      authorOrgId: actor.orgId,
+      authorUserId: actor.type === "USER" ? actor.id : null,
+      kind: "COUNTEROFFER",
+      amountMinor: input.amountMinor,
+      leadTimeDays: input.leadTimeDays,
+      terms: input.terms ?? "",
+      note: input.note,
+    },
+  });
+  await audit({
+    orgId: actor.orgId, actor, action: "procurement.counteroffer_sent",
+    resourceType: "quote", resourceId: quote.id,
+    after: { round, amountMinor: input.amountMinor, leadTimeDays: input.leadTimeDays ?? null, fromBuyer: isBuyer },
+    ip,
+  });
+  await emitEvent({
+    topic: "procurement.counteroffer_sent", orgId: quote.request.orgId,
+    aggregateType: "quote", aggregateId: quote.id,
+    payload: { quoteId: quote.id, round, amountMinor: input.amountMinor, requestId: quote.requestId },
+  });
+  return row;
+}
+
+export async function respondToNegotiation(input: NegotiationResponseInput, actor: Actor, ip?: string) {
+  const { quote } = await loadQuoteForParty(input.quoteId, actor.orgId);
+  if (["ACCEPTED", "REJECTED"].includes(quote.status)) {
+    throw new AppError("STATE_TRANSITION_INVALID", `Quote is ${quote.status} — negotiation closed`);
+  }
+  const last = await prisma.quoteNegotiation.findFirst({
+    where: { quoteId: quote.id, kind: "COUNTEROFFER" },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!last) throw new AppError("CONFLICT", "No open counteroffer to respond to");
+  if (last.authorOrgId === actor.orgId) throw new AppError("CONFLICT", "You cannot respond to your own counteroffer");
+
+  const row = await prisma.quoteNegotiation.create({
+    data: {
+      quoteId: quote.id,
+      authorOrgId: actor.orgId,
+      authorUserId: actor.type === "USER" ? actor.id : null,
+      kind: input.accept ? "ACCEPT" : "DECLINE",
+      amountMinor: last.amountMinor,
+      leadTimeDays: last.leadTimeDays,
+      terms: last.terms,
+      note: input.note,
+    },
+  });
+  // Plain Quote rows (no request include) so the branch below has one type.
+  const updated = input.accept
+    ? await prisma.quote.update({
+        where: { id: quote.id },
+        data: {
+          amountMinor: last.amountMinor,
+          ...(last.leadTimeDays ? { leadTimeDays: last.leadTimeDays } : {}),
+          ...(last.terms ? { terms: last.terms } : {}),
+        },
+      })
+    : await prisma.quote.findUniqueOrThrow({ where: { id: quote.id } });
+  await audit({
+    orgId: actor.orgId, actor, action: input.accept ? "procurement.counteroffer_accepted" : "procurement.counteroffer_declined",
+    resourceType: "quote", resourceId: quote.id,
+    before: { amountMinor: quote.amountMinor, leadTimeDays: quote.leadTimeDays },
+    after: { amountMinor: updated.amountMinor, leadTimeDays: updated.leadTimeDays },
+    ip,
+  });
+  await emitEvent({
+    topic: input.accept ? "procurement.negotiation_settled" : "procurement.counteroffer_declined",
+    orgId: quote.request.orgId, aggregateType: "quote", aggregateId: quote.id,
+    payload: { quoteId: quote.id, accepted: input.accept, amountMinor: updated.amountMinor },
+  });
+  return { negotiation: row, quote: updated };
+}
+
+export async function listQuoteNegotiations(quoteId: string, orgId: string) {
+  const { quote } = await loadQuoteForParty(quoteId, orgId);
+  const rows = await prisma.quoteNegotiation.findMany({ where: { quoteId }, orderBy: { createdAt: "asc" } });
+  const orgIds = [...new Set(rows.map((r) => r.authorOrgId))];
+  const orgs = await prisma.organization.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true } });
+  const names = new Map(orgs.map((o) => [o.id, o.name]));
+  return rows.map((r) => ({
+    ...r,
+    authorOrgName: names.get(r.authorOrgId) ?? "Organization",
+    fromBuyer: r.authorOrgId === quote.request.orgId, // side, not just identity
+  }));
+}
+
 /** Procurement pipeline statistics — real counts from the workspace. */
 export async function procurementStats(orgId: string) {
   const [open, awarded, evaluation, quotesAwaiting] = await Promise.all([

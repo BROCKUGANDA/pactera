@@ -11,7 +11,7 @@ services:
     ports:
       - "127.0.0.1:54329:5432"
     volumes:
-      - pactera-postgres:/var/lib/postgresql/data
+      - pacterra-postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U pactera -d pactera"]
       interval: 5s
@@ -23,7 +23,7 @@ services:
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
-      - pactera-redis:/data
+      - pacterra-redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -37,14 +37,46 @@ services:
       - "127.0.0.1:4222:4222"
       - "127.0.0.1:8222:8222"
     volumes:
-      - pactera-nats:/data
+      - pacterra-nats:/data
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8222/healthz || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 20
 
+  # S3-compatible document store for evidence/commercial documents.
+  # Console: http://127.0.0.1:9001 (pacterra-dev / pacterra-dev-only-secret)
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: pacterra-dev
+      MINIO_ROOT_PASSWORD: pacterra-dev-only-secret
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - pacterra-minio:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Creates the documents bucket once MinIO is healthy (idempotent).
+  minio-init:
+    image: minio/mc
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 pacterra-dev pacterra-dev-only-secret &&
+      mc mb --ignore-existing local/pacterra-documents &&
+      echo 'bucket ready'
+      "
 volumes:
-  pactera-postgres:
-  pactera-redis:
-  pactera-nats:
+  pacterra-postgres:
+  pacterra-redis:
+  pacterra-nats:
+  pacterra-minio:

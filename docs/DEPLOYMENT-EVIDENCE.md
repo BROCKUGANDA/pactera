@@ -1,6 +1,6 @@
 # PACTERRA — Stellar Testnet Deployment Evidence
 
-Generated: 2026-12-15T23:05:01.297Z
+Generated: 2026-12-18T23:43:32.445Z
 Network: Stellar TESTNET (passphrase `Test SDF Network ; September 2015`, Protocol 30)
 Executor: soroban rail — every settlement instruction below is a REAL Stellar testnet transaction (native payments or Soroban vault calls, labelled per step).
 
@@ -13,41 +13,41 @@ Executor: soroban rail — every settlement instruction below is a REAL Stellar 
 - Escrow Vault: CA65CZHQACGBC26WF2TMREJBYGQGRX6MYVW2LZKPM4XWF4HIXP7K4FHM (token: testnet native XLM SAC CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC)
 
 ## 1. Procurement
-- Request RFQ-VXMQ-1331 opened by Helios Grid Ltd (budget 2200 XLM)
+- Request RFQ-PQLD-2446 opened by Helios Grid Ltd (budget 2200 XLM)
 - Quote from AfriSolar Manufacturing: 1990 XLM / 24d
 - Quote from Savanna Power Systems: 2075 XLM / 16d
 - Comparative analysis (advisory): Savanna Power Systems 98, AfriSolar Manufacturing 87 — methodology disclosed in-product
 - Buyer awards AfriSolar Manufacturing (manufacturing capability outweighs the 16-day lead advantage; scores are advisory only)
-- Purchase order PO-KEYF-2187 issued to AfriSolar Manufacturing
+- Purchase order PO-T0PD-2656 issued to AfriSolar Manufacturing
 
 ## 2. Agreement
-- PT-2026-QFM1 created: 1990 XLM across 3 milestones (30/50/20), verifier Meridian Inspection Group
+- PT-2026-PNHU created: 1990 XLM across 3 milestones (30/50/20), verifier Meridian Inspection Group
 - Submitted for acceptance; buyer and supplier accepted → ACTIVE
 
 ## 3. Funding (Stellar testnet transactions)
-- Escrow account provisioned: GAVW7VDK3VVM74PQRNRDIPZSGQ64D2GYZ2BJTP2GUO3WAEYWO33I2PGQ (Soroban Escrow Vault contract)
-- FUNDING tx: 8e00e644bd66ec5d5aa012cbdd0c9fa46eb4574ad268affb8c64eb72b5e23838 — 1990 XLM buyer → escrow
-  Explorer: https://stellar.expert/explorer/testnet/tx/8e00e644bd66ec5d5aa012cbdd0c9fa46eb4574ad268affb8c64eb72b5e23838
+- Escrow account provisioned: GBLR7R5VZ6LPVU4DRTI7G2M3VBSB6XM5UNN7FNKVRDTEJNIU4S7Z66XW (Soroban Escrow Vault contract)
+- FUNDING tx: 609272b8ad360ab67a20f3f1bfee8162bfad20cc95af85eb3669d4fa55886a9c — 1990 XLM buyer → escrow
+  Explorer: https://stellar.expert/explorer/testnet/tx/609272b8ad360ab67a20f3f1bfee8162bfad20cc95af85eb3669d4fa55886a9c
 
 ## 4. Milestone M1 — dispatch (evidence → verification → release)
 - Supplier submitted proof bundle (completeness 100%)
 - Buyer verified the bundle → obligation VERIFIED
 - Integrity check: hash VALID, signature VALID (ed25519, issuer attestation key)
 - Release eligibility: ELIGIBLE (6/6 checks pass)
-- RELEASE tx: 8ba2fedc7d3c1fb6cdda5f9b80bea9abf411a2953e63d4262bff9a4d51b99f2c — 597 XLM escrow → AfriSolar Manufacturing
-  Explorer: https://stellar.expert/explorer/testnet/tx/8ba2fedc7d3c1fb6cdda5f9b80bea9abf411a2953e63d4262bff9a4d51b99f2c
+- RELEASE tx: d3dfac7f6497db573496c9bc40794029e68ea31252dd140d266f687c3d5bd4f8 — 597 XLM escrow → AfriSolar Manufacturing
+  Explorer: https://stellar.expert/explorer/testnet/tx/d3dfac7f6497db573496c9bc40794029e68ea31252dd140d266f687c3d5bd4f8
 
 ## 5. Milestone M2 — delivery with dispute and recovery
-- Buyer opened dispute cmxpb9t3… on M2 only — M3 and other agreements unaffected (scoped hold)
+- Buyer opened dispute cmxtmyuk… on M2 only — M3 and other agreements unaffected (scoped hold)
 - Independent reviewer assigned: Meridian Inspection Group → UNDER_REVIEW (milestone ON_HOLD)
 - Verifier resolved: RELEASE (remedy agreed) → creates RELEASE approval for buyer
-- M2 eligibility after resolution: ELIGIBLE — RELEASE tx: d9323301a5731657617ac5a56076ad274e8705c829127f245ef8d15369942937 — 995 XLM
-  Explorer: https://stellar.expert/explorer/testnet/tx/d9323301a5731657617ac5a56076ad274e8705c829127f245ef8d15369942937
+- M2 eligibility after resolution: ELIGIBLE — RELEASE tx: 1459378094ffa5c5b9be0873b170f0701360505a33db354241581e95f2e694f6 — 995 XLM
+  Explorer: https://stellar.expert/explorer/testnet/tx/1459378094ffa5c5b9be0873b170f0701360505a33db354241581e95f2e694f6
 
 ## 6. Milestone M3 — specification dispute resolved by authorized refund
 - Verifier resolved: REFUND → REFUND approval lands in the buyer's inbox
-- REFUND tx: 48d7f0843f7b71dadc1b354a6b1b6b4f62b1ca6ba4c6c63e72739dccd99a2e1e — 398 XLM escrow → buyer treasury (authorized via dispute resolution + REFUND approval)
-  Explorer: https://stellar.expert/explorer/testnet/tx/48d7f0843f7b71dadc1b354a6b1b6b4f62b1ca6ba4c6c63e72739dccd99a2e1e
+- REFUND tx: 59564bf54bab4d5da3bed60cfa751e79af0ae9fdc95e9400c3aa4eee1d565863 — 398 XLM escrow → buyer treasury (authorized via dispute resolution + REFUND approval)
+  Explorer: https://stellar.expert/explorer/testnet/tx/59564bf54bab4d5da3bed60cfa751e79af0ae9fdc95e9400c3aa4eee1d565863
 
 ## 7. Reconciliation (internal ledger ↔ Horizon)
 - Horizon observations matched: 4, unmatched: 0, missing: 0
@@ -69,6 +69,6 @@ Executor: soroban rail — every settlement instruction below is a REAL Stellar 
 ## Accounts (all testnet, funded by friendbot)
 - Buyer treasury (Helios Grid Ltd): `GBAJT2LVU4W6Q4R2XRAGR3APPDCCHZHGMJC7CFUREBPO2XVLGGSTSOYF`
 - Supplier treasury (AfriSolar Manufacturing): `GAYYD4Q75ECU6MVEMXGIIRRUGDTPTYNGRYXMYQQ6WHLDOKMT5HSGTHUD`
-- Escrow account: `GAVW7VDK3VVM74PQRNRDIPZSGQ64D2GYZ2BJTP2GUO3WAEYWO33I2PGQ`
+- Escrow account: `GBLR7R5VZ6LPVU4DRTI7G2M3VBSB6XM5UNN7FNKVRDTEJNIU4S7Z66XW`
 
 Reproduce in-app: sign in as amina@heliosgrid.demo / pacterra-demo-2026 and inspect agreement, settlement, proof, audit trail.

@@ -23,6 +23,14 @@ Copy `.env.example` → `.env` and adjust. Everything defaults to Stellar **test
 | `PAYSTACK_CURRENCY` | no | `USD` | Currency for subscription checkout amounts (minor units: cents/kobo). Must be enabled on the Paystack merchant account (this deployment's account supports USD/KES, not NGN) |
 | `PAID_API_URL` | no | empty | `apps/paid-api` sidecar base URL (x402/MPP rails) |
 | `PAID_API_INTERNAL_SECRET` | no | empty | Shared secret for main-app ↔ sidecar internal calls (≥32 chars when set) |
+| `PACTERRA_DOCUMENTS_DIR` | no | `<cwd>/documents` | Local document-store root (evidence/commercial documents) when no S3 bucket is configured |
+| `S3_ENDPOINT` | no | `https://s3.<region>.amazonaws.com` | S3-compatible endpoint (AWS S3, MinIO, R2, B2, Spaces) |
+| `S3_REGION` | no | `us-east-1` | SigV4 region |
+| `S3_BUCKET` | no | empty | Set together with credentials to activate the S3 driver |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | no | empty | Object-store credentials (never logged or sent to clients) |
+| `S3_FORCE_PATH_STYLE` | no | `true` | Path-style addressing (needed by MinIO and most non-AWS providers) |
+| `REDIS_URL` | no | empty | Enables the Redis rate limiter; failures fail open to the in-memory limiter and reconnect on the next request |
+| `NATS_URL` | no | empty | Enables JetStream publishing of domain events; the DB outbox is always the source of truth |
 | `LOG_LEVEL` | no | `info` | `debug` \| `info` \| `warn` \| `error` |
 | `PRODUCTION_REVIEW_ACK` | no | unset | Mainnet guardrail: must be `true` to acknowledge an independent security review; otherwise a warning is emitted and custody paths stay testnet-shaped |
 
