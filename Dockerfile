@@ -29,4 +29,4 @@ ENV NODE_ENV=production PORT=3000
 COPY --from=builder /app ./
 EXPOSE 3000
 # DATABASE_URL points at the /data volume (see deploy/docker-compose.yml).
-CMD ["sh", "-c", "npx prisma db push --skip-generate && exec npx next start -p 3000 -H 0.0.0.0"]
+CMD ["sh", "-c", "npx prisma db push --skip-generate && exec npx next start -p ${PORT:-3000} -H 0.0.0.0"]
